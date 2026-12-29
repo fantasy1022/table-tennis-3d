@@ -1,5 +1,5 @@
 import { BALL, NET, PHYS, TABLE, Side, sideOfZ } from './constants';
-import { V3, v3, clone } from './math';
+import { V3, v3, clone, clamp } from './math';
 
 export interface BallState {
   pos: V3;
@@ -89,6 +89,20 @@ export function applyTableBounce(b: BallState, restitution: number = PHYS.tableR
     const f = 3 / (2 * R);
     b.spin.x += -dvz * f;
     b.spin.z += dvx * f;
+  }
+
+  // Table bounce sideways kick from sidespin (spin.y):
+  // Couples tilted contact patch / corkscrew grip into horizontal lateral velocity.
+  // PRO (spin.y > 0) traveling -z kicks -x (and +z kicks +x); REV (spin.y < 0) kicks opposite.
+  if (Math.abs(b.spin.y) > 1e-3) {
+    const hSpeed = Math.hypot(b.vel.x, b.vel.z);
+    const latX = hSpeed > 0.1 ? b.vel.z / hSpeed : -1;
+    const latZ = hSpeed > 0.1 ? -b.vel.x / hSpeed : 0;
+    const normalFactor = 0.45 + 0.55 * Math.min(1, Math.abs(vyIn) / 3.5);
+    const sideKick = clamp(b.spin.y * 0.0055, -1.6, 1.6) * normalFactor;
+    b.vel.x += latX * sideKick;
+    b.vel.z += latZ * sideKick;
+    b.spin.y *= 0.86;
   }
 }
 

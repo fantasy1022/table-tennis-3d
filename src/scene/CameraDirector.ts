@@ -27,6 +27,7 @@ export class CameraDirector {
   private currentLook = new THREE.Vector3(0, 0.72, -0.35);
   private shakeMag = 0;
   private punchFov = 0;
+  private stepInPush = 0;
   private baseFov = 45;
   private orbitPhase = 0;
 
@@ -63,12 +64,15 @@ export class CameraDirector {
     this.punchFov = Math.max(this.punchFov, intensity * 2.2);
   }
 
-  private computeTargets(ballPos: V3, playerX: number, lobbyMode: boolean, aspect: number): void {
+  private computeTargets(ballPos: V3, playerX: number, lobbyMode: boolean, aspect: number, stepIn = 0): void {
     // Slightly pull camera back on narrow portrait viewports so full table stays visible
     const portraitPull = aspect < 1 ? (1 - aspect) * 2.1 : 0;
     const bx = clamp(ballPos.x, -1.6, 1.6);
     const bz = clamp(ballPos.z, -2.0, 2.0);
     const px = clamp(playerX, -1.4, 1.4);
+    // Subtle damped forward push-in (~0.32m) when stepping into the table for a short ball
+    const pushZ = stepIn * 0.34;
+    const pushY = stepIn * 0.08;
 
     if (lobbyMode) {
       // Gentle broadcast framing over live attract match
@@ -83,30 +87,31 @@ export class CameraDirector {
     switch (this.mode) {
       case 'BROADCAST':
         // Elevated behind-near-player TV broadcast view: full athletic stance, full table, both players & TAIPEI ARENA backdrop
-        this.desiredPos.set(px * 0.2 + bx * 0.1, 3.05 + portraitPull * 0.45, 5.25 + portraitPull);
-        this.desiredLook.set(bx * 0.15, 0.78, -0.35);
+        this.desiredPos.set(px * 0.2 + bx * 0.1, 3.05 - pushY + portraitPull * 0.45, 5.25 - pushZ + portraitPull);
+        this.desiredLook.set(bx * 0.15, 0.78, -0.35 + stepIn * 0.18);
         this.baseFov = aspect < 1 ? 52 : 43;
         break;
 
       case 'WTT_SIDE':
         // Classic WTT diagonal side-rear TV broadcast camera showcasing ball arc and Magnus curve
-        this.desiredPos.set(2.85 + portraitPull * 0.4, 2.38 + portraitPull * 0.25, 3.65 + portraitPull * 0.5);
-        this.desiredLook.set(-0.08 + bx * 0.12, 0.82, -0.18 + bz * 0.08);
+        this.desiredPos.set(2.85 - pushZ * 0.35 + portraitPull * 0.4, 2.38 - pushY * 0.6 + portraitPull * 0.25, 3.65 - pushZ * 0.6 + portraitPull * 0.5);
+        this.desiredLook.set(-0.08 + bx * 0.12, 0.82, -0.18 + bz * 0.08 + stepIn * 0.12);
         this.baseFov = aspect < 1 ? 50 : 42;
         break;
 
       case 'OVER_SHOULDER':
         // Closer lower athletic over-the-shoulder angle behind the near player
-        this.desiredPos.set(px * 0.58 + 0.48, 1.92 + portraitPull * 0.22, 3.42 + portraitPull * 0.55);
-        this.desiredLook.set(bx * 0.22, 0.86, -1.05);
+        this.desiredPos.set(px * 0.58 + 0.48, 1.92 - pushY + portraitPull * 0.22, 3.42 - pushZ + portraitPull * 0.55);
+        this.desiredLook.set(bx * 0.22, 0.86, -1.05 + stepIn * 0.28);
         this.baseFov = aspect < 1 ? 56 : 47;
         break;
     }
   }
 
-  update(dt: number, ballPos: V3, playerX: number, lobbyMode: boolean): void {
+  update(dt: number, ballPos: V3, playerX: number, lobbyMode: boolean, stepIn = 0): void {
     this.orbitPhase += dt;
-    this.computeTargets(ballPos, playerX, lobbyMode, this.camera.aspect);
+    this.stepInPush = damp(this.stepInPush, lobbyMode ? 0 : clamp(stepIn, 0, 1), 6.5, dt);
+    this.computeTargets(ballPos, playerX, lobbyMode, this.camera.aspect, this.stepInPush);
 
     const smooth = lobbyMode ? 3.5 : 7.5;
     this.currentPos.x = damp(this.currentPos.x, this.desiredPos.x, smooth, dt);

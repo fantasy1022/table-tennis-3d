@@ -1,13 +1,23 @@
 import { DIFFICULTIES, DifficultyId, OPPONENTS } from '../game/AIController';
 import { FORMATS, MatchFormat } from '../game/Scoring';
 import { MatchController, MatchStats } from '../game/MatchController';
-import { ShotType, Timing } from '../game/ShotSystem';
+import {
+  ReadPenalty,
+  ServeHand,
+  ServeLength,
+  ServeOptions,
+  ServeSidespin,
+  ShotType,
+  Timing,
+  formatServePreview,
+} from '../game/ShotSystem';
 import { CameraModeMeta } from '../scene/CameraDirector';
 
 export interface LobbySelection {
   format: MatchFormat;
   difficulty: DifficultyId;
   opponentId: string;
+  hideWorldSpinHint: boolean;
 }
 
 export interface HUDCallbacks {
@@ -18,11 +28,30 @@ export interface HUDCallbacks {
   onCameraCycle: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
+  onServeHand: (hand: ServeHand) => void;
+  onServeSidespin: (spin: ServeSidespin) => void;
+  onServeLength: (length: ServeLength) => void;
+  onToggleHideWorldSpinHint: (hide: boolean) => void;
 }
+
+const NORMAL_LABELS: Record<ShotType, { en: string; zh: string }> = {
+  CHOP: { en: 'CHOP', zh: '削球' },
+  TOPSPIN: { en: 'TOPSPIN', zh: '拉弧圈' },
+  SMASH: { en: 'SMASH', zh: '扣殺' },
+  HIT: { en: 'HIT', zh: '快攻' },
+};
+
+const SHORT_LABELS: Record<ShotType, { en: string; zh: string }> = {
+  CHOP: { en: 'DROP', zh: '擺短' },
+  TOPSPIN: { en: 'FLICK', zh: '挑打/擰拉' },
+  SMASH: { en: 'SMASH', zh: '扣殺' },
+  HIT: { en: 'PUSH', zh: '劈長' },
+};
 
 /**
  * Broadcast-style TV HUD & Touch/Desktop Controls UI.
- * Combines Traditional Chinese menus/controls with crisp English TV-broadcast cards.
+ * Features Layered Serve Panel, incoming Spin Telegraph, Short-Game dynamic buttons,
+ * and Traditional Chinese menus paired with crisp English TV-broadcast cards.
  */
 export class BroadcastHUD {
   readonly root: HTMLElement;
@@ -48,27 +77,39 @@ export class BroadcastHUD {
   private sbFarGames: HTMLElement;
   private sbFarPts: HTMLElement;
 
-  // Top-center banners
+  // Top-center banners & telegraphs
   private rallyBadge: HTMLElement;
+  private spinBadge: HTMLElement;
+  private shortCueEl: HTMLElement;
   private bannerEl: HTMLElement;
   private bannerTitle: HTMLElement;
   private bannerSub: HTMLElement;
   private bannerTimer = 0;
 
-  // Timing popup & serve hint
+  // Timing popup & Layered Serve Panel
   private timingEl: HTMLElement;
   private timingTimer = 0;
-  private serveHintEl: HTMLElement;
+  private servePanelEl: HTMLElement;
+  private servePreviewEl: HTMLElement;
+
+  // Short-game shot container & mini-tag
+  private shotsWrapEl: HTMLElement;
+  private shortModeTagEl: HTMLElement;
+  private inShortGameUI = false;
 
   // Top-right action buttons
   private camBtnLabel: HTMLElement;
   private muteBtn: HTMLButtonElement;
+
+  // Spin hint toggle checkboxes (synced across lobby & pause menu)
+  private hideSpinChecks: HTMLInputElement[] = [];
 
   // Selection state
   selection: LobbySelection = {
     format: 'BO3_11',
     difficulty: 'PRO',
     opponentId: OPPONENTS[0].id,
+    hideWorldSpinHint: true,
   };
 
   constructor(container: HTMLElement, private readonly cb: HUDCallbacks) {
@@ -95,12 +136,18 @@ export class BroadcastHUD {
     this.sbFarPts = this.q('[data-sb="far-pts"]');
 
     this.rallyBadge = this.q('.tt-rally-pill');
+    this.spinBadge = this.q('.tt-spin-badge');
+    this.shortCueEl = this.q('.tt-short-cue');
     this.bannerEl = this.q('.tt-banner');
     this.bannerTitle = this.q('.tt-banner-title');
     this.bannerSub = this.q('.tt-banner-sub');
 
     this.timingEl = this.q('.tt-timing');
-    this.serveHintEl = this.q('.tt-serve-hint');
+    this.servePanelEl = this.q('.tt-serve-panel');
+    this.servePreviewEl = this.q('.tt-serve-preview');
+
+    this.shotsWrapEl = this.q('.tt-shots-wrap');
+    this.shortModeTagEl = this.q('.tt-short-mode-tag');
 
     this.camBtnLabel = this.q('[data-cam-label]');
     this.muteBtn = this.q('[data-action="mute"]') as HTMLButtonElement;
@@ -114,6 +161,8 @@ export class BroadcastHUD {
       TOPSPIN: this.q('[data-shot="TOPSPIN"]') as HTMLButtonElement,
       SMASH: this.q('[data-shot="SMASH"]') as HTMLButtonElement,
     };
+
+    this.hideSpinChecks = Array.from(this.root.querySelectorAll<HTMLInputElement>('[data-toggle="hide-world-spin"]'));
 
     this.wireInteractions();
     this.syncLobbySelections();
@@ -182,10 +231,14 @@ export class BroadcastHUD {
           </div>
         </div>
 
-        <!-- Top-Center Arena Badge + Rally + Point Banner -->
+        <!-- Top-Center Arena Badge + Rally + Spin/Short Telegraph + Point Banner -->
         <div class="tt-top-center">
           <div class="tt-arena-tag">TAIPEI ARENA • LIVE</div>
-          <div class="tt-rally-pill hidden">RALLY • 0 SHOTS</div>
+          <div class="tt-telegraph-row">
+            <div class="tt-rally-pill hidden">RALLY • 0 SHOTS</div>
+            <div class="tt-spin-badge hidden">↺ 順側下</div>
+            <div class="tt-short-cue hidden">SHORT • 進台 W/↑</div>
+          </div>
           <div class="tt-banner hidden">
             <div class="tt-banner-title">POINT • WINNER</div>
             <div class="tt-banner-sub">C. Lin</div>
@@ -207,11 +260,37 @@ export class BroadcastHUD {
           </button>
         </div>
 
-        <!-- Center Floating Timing Judgment -->
+        <!-- Center Floating Timing / Penalty Judgment -->
         <div class="tt-timing hidden">PERFECT!</div>
 
-        <!-- Serve Instruction Pill -->
-        <div class="tt-serve-hint hidden">點擊任意擊球鍵發球 • PRESS J / K / L / SPACE TO SERVE</div>
+        <!-- Bottom-Center Compact Layered Serve Selector Panel -->
+        <div class="tt-serve-panel hidden" role="group" aria-label="發球選項">
+          <div class="tt-serve-rows">
+            <div class="tt-serve-group">
+              <span class="tt-sg-label">手勢 <kbd>F</kbd></span>
+              <div class="tt-seg">
+                <button type="button" class="tt-seg-btn" data-serve-hand="FH">正手 FH</button>
+                <button type="button" class="tt-seg-btn" data-serve-hand="BH">反手 BH</button>
+              </div>
+            </div>
+            <div class="tt-serve-group">
+              <span class="tt-sg-label">側旋 <kbd>Q</kbd><kbd>E</kbd></span>
+              <div class="tt-seg">
+                <button type="button" class="tt-seg-btn" data-serve-spin="PRO">↺ 順側</button>
+                <button type="button" class="tt-seg-btn" data-serve-spin="NONE">• 無旋</button>
+                <button type="button" class="tt-seg-btn" data-serve-spin="REV">↻ 逆側</button>
+              </div>
+            </div>
+            <div class="tt-serve-group">
+              <span class="tt-sg-label">長短 <kbd>R</kbd></span>
+              <div class="tt-seg">
+                <button type="button" class="tt-seg-btn" data-serve-len="SHORT">短球</button>
+                <button type="button" class="tt-seg-btn" data-serve-len="LONG">長球</button>
+              </div>
+            </div>
+          </div>
+          <div class="tt-serve-preview">正手順側 • 短球 — 按球路鈕發球</div>
+        </div>
 
         <!-- Bottom-Left Virtual Joystick -->
         <div class="tt-joy-wrap">
@@ -224,8 +303,9 @@ export class BroadcastHUD {
           </div>
         </div>
 
-        <!-- Bottom-Right 4 Circular Shot Buttons -->
+        <!-- Bottom-Right 4 Circular Shot Buttons (Dynamic Short-Game Mode Support) -->
         <div class="tt-shots-wrap">
+          <div class="tt-short-mode-tag hidden">台內模式 SHORT GAME</div>
           <button type="button" class="tt-shot-btn tt-shot-chop" data-shot="CHOP">
             <span class="tt-shot-en">CHOP</span>
             <span class="tt-shot-zh">削球</span>
@@ -274,10 +354,19 @@ export class BroadcastHUD {
               <div class="tt-opt-row tt-opt-3">${oppBtns}</div>
             </div>
 
+            <label class="tt-toggle-row">
+              <input type="checkbox" data-toggle="hide-world-spin" checked />
+              <span class="tt-toggle-track"><span class="tt-toggle-knob"></span></span>
+              <span class="tt-toggle-text">
+                <strong>職業難度隱藏旋轉文字提示</strong>
+                <small>WORLD CLASS 僅以弧線與尾跡判讀旋轉</small>
+              </span>
+            </label>
+
             <div class="tt-controls-guide">
-              <span><strong>移動 / 瞄準：</strong>WASD / 方向鍵 / 左下搖桿</span>
-              <span><strong>擊球：</strong>J 快攻 • K 削球 • L 弧圈 • Space 扣殺</span>
-              <span><strong>視角：</strong>C 切換（轉播 / WTT側面 / 越肩）</span>
+              <span><strong>移動 / 進台：</strong>W/↑ 踏入台內接短球 • A/D 瞄準抵消側旋</span>
+              <span><strong>發球組合：</strong>F 正反手 • Q/E 順逆側旋 • R 長短球</span>
+              <span><strong>擊球 / 台內：</strong>J 快攻/劈長 • K 削球/擺短 • L 弧圈/挑打 • Space 扣殺</span>
             </div>
           </div>
 
@@ -293,6 +382,14 @@ export class BroadcastHUD {
         <div class="tt-card tt-modal-card">
           <div class="tt-kicker">MATCH PAUSED</div>
           <h2 class="tt-modal-title">比賽暫停</h2>
+          <label class="tt-toggle-row tt-toggle-pause">
+            <input type="checkbox" data-toggle="hide-world-spin" checked />
+            <span class="tt-toggle-track"><span class="tt-toggle-knob"></span></span>
+            <span class="tt-toggle-text">
+              <strong>職業難度隱藏旋轉文字提示</strong>
+              <small>WORLD CLASS 隱藏旋轉文字標籤</small>
+            </span>
+          </label>
           <div class="tt-modal-actions">
             <button type="button" class="tt-cta-btn" data-action="resume">繼續比賽 • RESUME</button>
             <button type="button" class="tt-sec-btn" data-action="rematch">重新開局 • RESTART</button>
@@ -340,6 +437,34 @@ export class BroadcastHUD {
       });
     });
 
+    this.hideSpinChecks.forEach((chk) => {
+      chk.addEventListener('change', () => {
+        this.selection.hideWorldSpinHint = chk.checked;
+        this.syncHideSpinToggles(chk.checked);
+        this.cb.onToggleHideWorldSpinHint(chk.checked);
+      });
+    });
+
+    // Layered serve selector buttons
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-hand]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.cb.onServeHand(btn.dataset.serveHand as ServeHand);
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-spin]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.cb.onServeSidespin(btn.dataset.serveSpin as ServeSidespin);
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-len]').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.cb.onServeLength(btn.dataset.serveLen as ServeLength);
+      });
+    });
+
     this.q('[data-action="start"]').addEventListener('click', () => {
       this.cb.onStartMatch({ ...this.selection });
     });
@@ -355,6 +480,12 @@ export class BroadcastHUD {
     );
   }
 
+  private syncHideSpinToggles(checked: boolean): void {
+    this.hideSpinChecks.forEach((c) => {
+      c.checked = checked;
+    });
+  }
+
   private syncLobbySelections(): void {
     this.root.querySelectorAll<HTMLButtonElement>('[data-pick-format]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.pickFormat === this.selection.format);
@@ -364,6 +495,35 @@ export class BroadcastHUD {
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-pick-opp]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.pickOpp === this.selection.opponentId);
+    });
+    this.syncHideSpinToggles(this.selection.hideWorldSpinHint);
+  }
+
+  syncServeOptions(opts: ServeOptions): void {
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-hand]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.serveHand === opts.hand);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-spin]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.serveSpin === opts.sidespin);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-serve-len]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.serveLen === opts.length);
+    });
+    this.servePreviewEl.textContent = formatServePreview(opts);
+  }
+
+  private setShortGameModeUI(active: boolean): void {
+    if (active === this.inShortGameUI) return;
+    this.inShortGameUI = active;
+    this.shotsWrapEl.classList.toggle('short-game-mode', active);
+    this.shortModeTagEl.classList.toggle('hidden', !active);
+    const map = active ? SHORT_LABELS : NORMAL_LABELS;
+    (Object.keys(this.shotButtons) as ShotType[]).forEach((shot) => {
+      const btn = this.shotButtons[shot];
+      const en = btn.querySelector('.tt-shot-en');
+      const zh = btn.querySelector('.tt-shot-zh');
+      if (en && shot !== 'SMASH') en.textContent = map[shot].en;
+      if (zh) zh.textContent = map[shot].zh;
     });
   }
 
@@ -404,13 +564,20 @@ export class BroadcastHUD {
     this.bannerTimer = duration;
   }
 
-  showTiming(timing: Timing, isSmash = false): void {
-    this.timingEl.textContent = isSmash && timing === 'PERFECT' ? 'PERFECT SMASH!' : timing === 'PERFECT' ? 'PERFECT!' : timing;
-    this.timingEl.className = `tt-timing timing-${timing.toLowerCase()}${isSmash ? ' is-smash' : ''}`;
-    // Restart animation cleanly
+  showTiming(timing: Timing, isSmash = false, penalty: ReadPenalty = null): void {
+    if (penalty === 'STRETCHED') {
+      this.timingEl.textContent = 'STRETCHED!';
+      this.timingEl.className = 'tt-timing timing-penalty';
+    } else if (penalty === 'JAMMED') {
+      this.timingEl.textContent = 'JAMMED • 頂拍!';
+      this.timingEl.className = 'tt-timing timing-penalty';
+    } else {
+      this.timingEl.textContent = isSmash && timing === 'PERFECT' ? 'PERFECT SMASH!' : timing === 'PERFECT' ? 'PERFECT!' : timing;
+      this.timingEl.className = `tt-timing timing-${timing.toLowerCase()}${isSmash ? ' is-smash' : ''}`;
+    }
     void this.timingEl.offsetWidth;
     this.timingEl.classList.add('pop');
-    this.timingTimer = 0.72;
+    this.timingTimer = penalty ? 0.95 : 0.72;
   }
 
   showMatchResult(mc: MatchController, winner: 'near' | 'far', stats: MatchStats): void {
@@ -459,9 +626,26 @@ export class BroadcastHUD {
       this.rallyBadge.classList.add('hidden');
     }
 
-    // Serve hint when human is holding ball
+    // Incoming spin telegraph badge
+    const spinTel = mc.incomingSpinTelegraph;
+    if (spinTel) {
+      this.spinBadge.textContent = spinTel.label;
+      this.spinBadge.className = `tt-spin-badge spin-${spinTel.kind}`;
+    } else {
+      this.spinBadge.classList.add('hidden');
+    }
+
+    // Short ball cue & dynamic short-game shot buttons
+    const shortMode = mc.shortGameMode;
+    this.shortCueEl.classList.toggle('hidden', !shortMode);
+    this.setShortGameModeUI(shortMode);
+
+    // Layered serve selector panel (visible only when human player is serving)
     const waitingPlayerServe = !mc.demo && mc.phase === 'serve' && mc.server === 'near';
-    this.serveHintEl.classList.toggle('hidden', !waitingPlayerServe);
+    this.servePanelEl.classList.toggle('hidden', !waitingPlayerServe);
+    if (waitingPlayerServe) {
+      this.syncServeOptions(mc.serveOptions);
+    }
 
     // Radiant golden pulse on SMASH button when opportunity arises
     const smashBtn = this.shotButtons.SMASH;

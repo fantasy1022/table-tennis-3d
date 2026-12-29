@@ -187,6 +187,14 @@ canvas {
   white-space: nowrap;
 }
 
+.tt-telegraph-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .tt-rally-pill {
   background: rgba(9, 14, 26, 0.78);
   border: 1px solid rgba(56, 189, 248, 0.42);
@@ -197,6 +205,69 @@ canvas {
   letter-spacing: 0.1em;
   color: #bae6fd;
   font-variant-numeric: tabular-nums;
+}
+
+.tt-spin-badge {
+  background: rgba(9, 14, 26, 0.88);
+  border: 1px solid rgba(45, 212, 191, 0.7);
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #99f6e4;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.35);
+  white-space: nowrap;
+}
+
+.tt-spin-badge.spin-pro {
+  border-color: rgba(45, 212, 191, 0.85);
+  color: #5eead4;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.4);
+}
+
+.tt-spin-badge.spin-rev {
+  border-color: rgba(251, 146, 60, 0.88);
+  color: #fdba74;
+  box-shadow: 0 0 14px rgba(251, 146, 60, 0.4);
+}
+
+.tt-spin-badge.spin-back {
+  border-color: rgba(56, 189, 248, 0.85);
+  color: #7dd3fc;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+}
+
+.tt-spin-badge.spin-top {
+  border-color: rgba(244, 114, 182, 0.85);
+  color: #f9a8d4;
+  box-shadow: 0 0 14px rgba(244, 114, 182, 0.35);
+}
+
+.tt-short-cue {
+  background: linear-gradient(135deg, rgba(8, 51, 68, 0.92), rgba(120, 53, 15, 0.88));
+  border: 1px solid rgba(251, 191, 36, 0.85);
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  color: #fef08a;
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.45);
+  animation: shortCuePulse 0.85s ease-in-out infinite;
+  white-space: nowrap;
+}
+
+@keyframes shortCuePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 12px rgba(34, 211, 238, 0.38);
+  }
+  50% {
+    transform: scale(1.05);
+    box-shadow: 0 0 20px rgba(251, 191, 36, 0.65);
+  }
 }
 
 .tt-banner {
@@ -338,6 +409,11 @@ canvas {
   color: #fb923c;
   font-size: 22px;
 }
+.tt-timing.timing-penalty {
+  color: #fb7185;
+  font-size: 24px;
+  text-shadow: 0 0 18px rgba(225, 29, 72, 0.75), 0 4px 14px rgba(0, 0, 0, 0.9);
+}
 .tt-timing.is-smash {
   font-size: 34px;
   color: #fbbf24;
@@ -367,32 +443,111 @@ canvas {
   }
 }
 
-.tt-serve-hint {
+/* ==================== LAYERED SERVE SELECTOR PANEL ==================== */
+.tt-serve-panel {
   position: absolute;
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(14px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(9, 14, 26, 0.84);
-  border: 1px solid rgba(251, 191, 36, 0.6);
-  color: #fef3c7;
-  padding: 8px 18px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
-  animation: pulseSoft 1.8s ease-in-out infinite;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 7px;
+  border-radius: 12px;
+  background: rgba(9, 14, 26, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  border-top: 2px solid var(--accent-cyan);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
+  pointer-events: auto;
+  max-width: calc(100vw - 380px);
 }
 
-@keyframes pulseSoft {
-  0%,
-  100% {
-    opacity: 0.85;
-  }
-  50% {
-    opacity: 1;
-  }
+.tt-serve-rows {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.tt-serve-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tt-sg-label {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--text-muted);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tt-sg-label kbd {
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.tt-seg {
+  display: inline-flex;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.tt-seg-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+  touch-action: manipulation;
+}
+
+.tt-seg-btn:hover {
+  color: #f8fafc;
+}
+
+.tt-seg-btn.active {
+  background: linear-gradient(135deg, #2563eb, #0284c7);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.5);
+}
+
+.tt-seg-btn[data-serve-spin='PRO'].active {
+  background: linear-gradient(135deg, #0d9488, #0891b2);
+  box-shadow: 0 2px 10px rgba(45, 212, 191, 0.45);
+}
+
+.tt-seg-btn[data-serve-spin='REV'].active {
+  background: linear-gradient(135deg, #ea580c, #d97706);
+  box-shadow: 0 2px 10px rgba(251, 146, 60, 0.45);
+}
+
+.tt-serve-preview {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #fef3c7;
+  white-space: nowrap;
 }
 
 /* ==================== BOTTOM-LEFT VIRTUAL JOYSTICK ==================== */
@@ -466,6 +621,40 @@ canvas {
   width: 214px;
   height: 190px;
   pointer-events: none;
+}
+
+.tt-short-mode-tag {
+  position: absolute;
+  top: -28px;
+  right: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(8, 51, 68, 0.92);
+  border: 1px solid rgba(45, 212, 191, 0.85);
+  color: #5eead4;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.5);
+  pointer-events: none;
+}
+
+.tt-shots-wrap.short-game-mode .tt-shot-btn:not(.smash-ready) {
+  border-color: #5eead4;
+  box-shadow: 0 0 18px rgba(45, 212, 191, 0.55), 0 8px 20px rgba(0, 0, 0, 0.55);
+}
+
+.tt-shots-wrap.short-game-mode .tt-shot-chop {
+  background: radial-gradient(circle at 35% 25%, #14b8a6, #0f766e);
+}
+
+.tt-shots-wrap.short-game-mode .tt-shot-hit {
+  background: radial-gradient(circle at 35% 25%, #0ea5e9, #1d4ed8);
+}
+
+.tt-shots-wrap.short-game-mode .tt-shot-topspin {
+  background: radial-gradient(circle at 35% 25%, #ec4899, #9333ea);
 }
 
 .tt-shot-btn {
@@ -709,6 +898,73 @@ canvas {
   color: #f8fafc;
 }
 
+/* World Class Spin Text Toggle Switch */
+.tt-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  cursor: pointer;
+  text-align: left;
+}
+
+.tt-toggle-pause {
+  margin-bottom: 14px;
+}
+
+.tt-toggle-row input {
+  display: none;
+}
+
+.tt-toggle-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(71, 85, 105, 0.8);
+  flex-shrink: 0;
+  transition: background 0.16s;
+}
+
+.tt-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f8fafc;
+  transition: transform 0.16s;
+}
+
+.tt-toggle-row input:checked + .tt-toggle-track {
+  background: #0284c7;
+}
+
+.tt-toggle-row input:checked + .tt-toggle-track .tt-toggle-knob {
+  transform: translateX(16px);
+}
+
+.tt-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tt-toggle-text strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.tt-toggle-text small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 .tt-cta-btn {
   width: 100%;
   display: inline-flex;
@@ -946,10 +1202,34 @@ canvas {
     font-size: 9px;
   }
 
-  .tt-serve-hint {
-    bottom: max(10px, env(safe-area-inset-bottom));
+  .tt-serve-panel {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    padding: 5px 8px;
+    gap: 3px;
+    max-width: calc(100vw - 322px);
+  }
+  .tt-serve-rows {
+    gap: 6px;
+  }
+  .tt-sg-label {
+    display: none;
+  }
+  .tt-seg-btn {
     font-size: 10px;
-    padding: 5px 12px;
+    padding: 3px 6px;
+  }
+  .tt-serve-preview {
+    font-size: 10px;
+  }
+  .tt-short-mode-tag {
+    top: -22px;
+    font-size: 9px;
+    padding: 2px 8px;
+  }
+  .tt-spin-badge,
+  .tt-short-cue {
+    font-size: 10px;
+    padding: 2px 8px;
   }
 
   .tt-card {
@@ -979,10 +1259,11 @@ canvas {
     top: 76px;
     max-width: 90vw;
   }
-  .tt-serve-hint {
-    bottom: 132px;
-    white-space: normal;
-    text-align: center;
-    max-width: 82vw;
+  .tt-serve-panel {
+    bottom: 122px;
+    max-width: 92vw;
+  }
+  .tt-serve-rows {
+    flex-wrap: wrap;
   }
 }

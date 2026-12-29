@@ -6,6 +6,9 @@ export interface InputCallbacks {
   onCameraCycle: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
+  onToggleServeHand: () => void;
+  onShiftServeSidespin: (delta: -1 | 1) => void;
+  onToggleServeLength: () => void;
   onFirstGesture: () => void;
 }
 
@@ -131,6 +134,10 @@ export class InputController {
     else if (code === 'KeyK') this.cb.onShot('CHOP');
     else if (code === 'KeyL') this.cb.onShot('TOPSPIN');
     else if (code === 'Space') this.cb.onShot('SMASH');
+    else if (code === 'KeyF') this.cb.onToggleServeHand();
+    else if (code === 'KeyQ') this.cb.onShiftServeSidespin(-1);
+    else if (code === 'KeyE') this.cb.onShiftServeSidespin(1);
+    else if (code === 'KeyR') this.cb.onToggleServeLength();
     else if (code === 'KeyC') this.cb.onCameraCycle();
     else if (code === 'KeyM') this.cb.onToggleMute();
     else if (code === 'Escape' || code === 'KeyP') this.cb.onTogglePause();

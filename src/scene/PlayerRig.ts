@@ -493,28 +493,77 @@ export class PlayerRig {
       rForeY = 1.28;
     }
 
-    // Holding ball / serve toss pose
+    // Holding ball / serve toss pose (authentic FH sideways vs BH squared stances)
     if (state.holdingBall) {
-      lArmZ = -0.68;
-      lArmY = -0.82;
-      lForeY = -0.78;
-      spineTwistY = -0.28;
-      rArmY = 0.15;
-      rArmZ = 0.85;
+      if (state.serveHand === 'BH') {
+        // Backhand serve: squared torso, paddle compact across chest, ball held centrally
+        spineTwistY = 0.1;
+        spineBendX = 0.28;
+        lArmZ = -0.78;
+        lArmY = -0.95;
+        lForeY = -0.92;
+        rArmZ = 0.82;
+        rArmY = 1.05;
+        rArmX = -0.18;
+        rForeY = 1.48;
+        rHandY = state.serveSidespin === 'REV' ? 0.32 : -0.25;
+      } else {
+        // Forehand serve: deep sideways torso twist, ball held out on left side
+        spineTwistY = -0.62;
+        spineBendX = 0.26;
+        lArmZ = -0.62;
+        lArmY = -0.78;
+        lForeY = -0.72;
+        rArmZ = 0.92;
+        rArmY = -0.22;
+        rArmX = state.serveSidespin === 'REV' ? -0.28 : 0.25;
+        rForeY = 0.96;
+        rHandX = state.serveSidespin === 'REV' ? -0.22 : 0.2;
+      }
     } else if (state.tossT !== null) {
       const tt = clamp(state.tossT / 0.38, 0, 1);
       const lift = Math.sin(tt * Math.PI);
-      lArmZ = -0.68 + lift * 0.62;
-      lArmY = -0.85;
-      lForeY = -0.5 + lift * 0.2;
-      spineTwistY = -0.35;
-      rArmY = -0.18;
-      rArmZ = 0.82;
+      if (state.serveHand === 'BH') {
+        spineTwistY = 0.14;
+        spineBendX = 0.28;
+        lArmZ = -0.72 + lift * 0.58;
+        lArmY = -0.95;
+        lForeY = -0.72 + lift * 0.24;
+        rArmZ = 0.78;
+        rArmY = 1.18;
+        rForeY = 1.56;
+      } else {
+        spineTwistY = -0.7;
+        spineBendX = 0.24;
+        lArmZ = -0.62 + lift * 0.64;
+        lArmY = -0.82;
+        lForeY = -0.48 + lift * 0.22;
+        rArmZ = 0.88;
+        rArmY = -0.35;
+        rForeY = 0.88;
+      }
+    }
+
+    // Over-the-table step-in lunge pose (forward lean + extended reaching right arm)
+    const stepIn = clamp(state.stepIn, 0, 1);
+    if (stepIn > 0.02 && !state.holdingBall && state.tossT === null) {
+      spineBendX = lerp(spineBendX, 0.48, stepIn);
+      rArmZ = lerp(rArmZ, 0.62, stepIn);
+      rArmY = lerp(rArmY, 0.95, stepIn);
+      rForeY = lerp(rForeY, 0.58, stepIn); // extended reach over table
+      lArmZ = lerp(lArmZ, -1.1, stepIn);
+      lArmY = lerp(lArmY, -0.15, stepIn);
     }
 
     // Active stroke animations
     if (state.swing) {
-      const sw = this.computeSwingPose(state.swing.kind, state.swing.forehand, state.swing.t);
+      const sw = this.computeSwingPose(
+        state.swing.kind,
+        state.swing.forehand,
+        state.swing.t,
+        state.swing.serveHand,
+        state.swing.serveSidespin,
+      );
       spineTwistY = lerp(spineTwistY, sw.spineY, sw.blend);
       spineBendX = lerp(spineBendX, sw.spineX, sw.blend);
       rArmZ = lerp(rArmZ, sw.rArmZ, sw.blend);
@@ -546,12 +595,12 @@ export class PlayerRig {
     const b = this.bones;
     const stride = clamp(moveSpeed * 0.22, 0, 0.42);
     const legSwing = Math.sin(this.stridePhase) * stride;
-    const kneeBendBase = 0.46 + readyBounce * 0.06;
+    const kneeBendBase = 0.46 + readyBounce * 0.06 + stepIn * 0.22;
 
     if (b.hips) {
-      const drop = (9.5 + readyBounce * 2.2 + (state.celebrate > 0 ? -7 : 0)) * crouchScale;
+      const drop = (9.5 + readyBounce * 2.2 + stepIn * 11.0 + (state.celebrate > 0 ? -7 : 0)) * crouchScale;
       b.hips.position.y = this.hipsRestY - drop;
-      b.hips.rotation.set(this.leanZ * 0.4, spineTwistY * 0.28, -this.leanX * 0.65);
+      b.hips.rotation.set(this.leanZ * 0.4 + stepIn * 0.16, spineTwistY * 0.28, -this.leanX * 0.65);
     }
     if (b.spine) b.spine.rotation.set(spineBendX * 0.52, spineTwistY * 0.42, this.leanX * 0.35);
     if (b.spine1) b.spine1.rotation.set(spineBendX * 0.48, spineTwistY * 0.38, 0);
@@ -559,13 +608,14 @@ export class PlayerRig {
     if (b.neck) b.neck.rotation.set(-spineBendX * 0.45, -spineTwistY * 0.35, 0);
     if (b.head) b.head.rotation.set(-spineBendX * 0.35, -spineTwistY * 0.3, 0);
 
-    // Legs (wide athletic stance + knee flexion + lateral footwork stride)
-    if (b.rightUpLeg) b.rightUpLeg.rotation.set(-kneeBendBase * 0.65 + legSwing, 0.08, -0.17);
-    if (b.rightLeg) b.rightLeg.rotation.set(kneeBendBase * 1.15 - Math.min(0, legSwing * 0.5), 0, 0);
+    // Legs (wide athletic stance + forward lunge when stepping into the table)
+    const lungeFwd = stepIn * 0.48;
+    if (b.rightUpLeg) b.rightUpLeg.rotation.set(-kneeBendBase * 0.65 - lungeFwd + legSwing, 0.08, -0.17);
+    if (b.rightLeg) b.rightLeg.rotation.set(kneeBendBase * 1.15 + lungeFwd * 0.7 - Math.min(0, legSwing * 0.5), 0, 0);
     if (b.rightFoot) b.rightFoot.rotation.set(-kneeBendBase * 0.45, 0, 0.12);
 
-    if (b.leftUpLeg) b.leftUpLeg.rotation.set(-kneeBendBase * 0.65 - legSwing, -0.08, 0.17);
-    if (b.leftLeg) b.leftLeg.rotation.set(kneeBendBase * 1.15 + Math.max(0, legSwing * 0.5), 0, 0);
+    if (b.leftUpLeg) b.leftUpLeg.rotation.set(-kneeBendBase * 0.65 + lungeFwd * 0.55 - legSwing, -0.08, 0.17);
+    if (b.leftLeg) b.leftLeg.rotation.set(kneeBendBase * 1.15 - lungeFwd * 0.2 + Math.max(0, legSwing * 0.5), 0, 0);
     if (b.leftFoot) b.leftFoot.rotation.set(-kneeBendBase * 0.45, 0, -0.12);
 
     // Arms & paddle wrist
@@ -577,13 +627,131 @@ export class PlayerRig {
     if (b.leftForeArm) b.leftForeArm.rotation.set(0, lForeY, 0.15);
   }
 
-  private computeSwingPose(kind: SwingKind, forehand: boolean, t: number) {
-    // Smooth athletic swing arc: quick explosive strike (0..0.18s) -> follow-through (0.18..0.42s) -> recovery (0.42..0.75s)
-    const dur = kind === 'SMASH' ? 0.62 : 0.54;
+  private computeSwingPose(
+    kind: SwingKind,
+    forehand: boolean,
+    t: number,
+    serveHand?: 'FH' | 'BH',
+    serveSidespin?: 'PRO' | 'NONE' | 'REV',
+  ) {
+    // Smooth athletic swing arc: quick explosive strike (0..0.18s) -> follow-through (0.18..0.42s) -> recovery
+    const dur = kind === 'SMASH' ? 0.62 : kind === 'SERVE' && serveHand === 'BH' ? 0.42 : 0.54;
     const u = clamp(t / dur, 0, 1);
     const blend = u < 0.72 ? 1 : clamp(1 - (u - 0.72) / 0.28, 0, 1);
-    // Swing progress from windup (-1) through impact (0) to follow-through (+1)
     const p = u < 0.22 ? lerp(-1, 0.35, u / 0.22) : lerp(0.35, 1.0, (u - 0.22) / 0.78);
+    const s = (p + 1) * 0.5;
+
+    if (kind === 'SERVE') {
+      if (serveHand === 'BH') {
+        // Compact backhand flick serve across chest
+        const isRev = serveSidespin === 'REV';
+        return {
+          blend,
+          spineY: lerp(0.28, -0.22, s),
+          spineX: 0.28,
+          rArmZ: lerp(0.84, 0.56, s),
+          rArmY: lerp(1.22, 0.14, s),
+          rArmX: isRev ? 0.25 : -0.24,
+          rForeY: lerp(1.58, 0.46, s),
+          rForeZ: isRev ? -0.28 : 0.25,
+          rHandX: 0.12,
+          rHandY: lerp(isRev ? -0.35 : 0.35, isRev ? 0.45 : -0.45, s),
+          rHandZ: isRev ? 0.28 : -0.28,
+          lArmZ: -0.92,
+          lArmY: -0.45,
+        };
+      }
+      // Forehand pendulum (PRO) vs reverse pendulum (REV) serve
+      const isRev = serveSidespin === 'REV';
+      return {
+        blend,
+        spineY: lerp(-0.68, isRev ? 0.12 : 0.45, s),
+        spineX: lerp(0.26, 0.32, s),
+        rArmZ: lerp(0.95, isRev ? 0.52 : 0.68, s),
+        rArmY: isRev ? lerp(0.22, -0.38, s) : lerp(-0.35, 0.98, s),
+        rArmX: isRev ? -0.32 : 0.28,
+        rForeY: isRev ? lerp(1.38, 0.58, s) : lerp(0.82, 1.42, s),
+        rForeZ: isRev ? lerp(0.22, -0.35, s) : lerp(-0.1, 0.3, s),
+        rHandX: isRev ? -0.35 : 0.32,
+        rHandY: lerp(isRev ? -0.4 : 0.4, isRev ? 0.42 : -0.42, s),
+        rHandZ: isRev ? -0.38 : 0.38,
+        lArmZ: -0.88,
+        lArmY: -0.5,
+      };
+    }
+
+    if (kind === 'DROP') {
+      // Soft over-the-table touch (擺短): extended arm reaching forward, subtle cushioned wrist drop
+      return {
+        blend,
+        spineY: forehand ? lerp(-0.22, 0.14, s) : lerp(0.22, -0.12, s),
+        spineX: 0.5,
+        rArmZ: lerp(0.55, 0.72, s),
+        rArmY: forehand ? lerp(0.42, 0.88, s) : lerp(1.05, 0.62, s),
+        rArmX: -0.35,
+        rForeY: lerp(0.65, 0.42, s),
+        rForeZ: 0.08,
+        rHandX: -0.35,
+        rHandY: forehand ? 0.14 : -0.14,
+        rHandZ: 0.05,
+        lArmZ: -1.05,
+        lArmY: -0.18,
+      };
+    }
+
+    if (kind === 'PUSH') {
+      // Fast deep backspin push (劈長): extended reach driving forward & down
+      return {
+        blend,
+        spineY: forehand ? lerp(-0.34, 0.28, s) : lerp(0.32, -0.24, s),
+        spineX: lerp(0.42, 0.54, s),
+        rArmZ: lerp(0.48, 0.96, s),
+        rArmY: forehand ? lerp(0.2, 0.96, s) : lerp(1.12, 0.38, s),
+        rArmX: -0.48,
+        rForeY: lerp(0.88, 0.36, s),
+        rForeZ: 0.18,
+        rHandX: -0.48,
+        rHandY: forehand ? 0.16 : -0.18,
+        rHandZ: 0.1,
+        lArmZ: -1.02,
+        lArmY: -0.25,
+      };
+    }
+
+    if (kind === 'FLICK') {
+      // Explosive over-the-table flick / banana chiquita (挑打 / 擰拉)
+      return forehand
+        ? {
+            blend,
+            spineY: lerp(-0.36, 0.42, s),
+            spineX: lerp(0.48, 0.34, s),
+            rArmZ: lerp(0.82, 0.25, s),
+            rArmY: lerp(0.32, 1.05, s),
+            rArmX: 0.35,
+            rForeY: lerp(0.75, 1.15, s),
+            rForeZ: lerp(0.12, -0.38, s),
+            rHandX: lerp(-0.15, 0.48, s),
+            rHandY: 0.24,
+            rHandZ: -0.28,
+            lArmZ: -1.0,
+            lArmY: -0.2,
+          }
+        : {
+            blend,
+            spineY: lerp(0.42, -0.34, s),
+            spineX: lerp(0.5, 0.34, s),
+            rArmZ: lerp(0.86, 0.28, s),
+            rArmY: lerp(1.18, 0.28, s),
+            rArmX: -0.3,
+            rForeY: lerp(1.42, 0.38, s),
+            rForeZ: lerp(0.28, -0.44, s),
+            rHandX: lerp(-0.25, 0.52, s),
+            rHandY: lerp(0.35, -0.42, s),
+            rHandZ: 0.32,
+            lArmZ: -1.0,
+            lArmY: -0.22,
+          };
+    }
 
     if (kind === 'SMASH') {
       // High explosive smash: arm raised high, snapping down & across with full torso rotation
@@ -676,8 +844,7 @@ export class PlayerRig {
           };
     }
 
-    // HIT / SERVE / LOB crisp forehand or backhand drive
-    const s = (p + 1) * 0.5;
+    // HIT / LOB crisp forehand or backhand drive
     if (forehand) {
       return {
         blend,

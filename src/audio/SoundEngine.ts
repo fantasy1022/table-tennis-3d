@@ -49,14 +49,20 @@ export class SoundEngine {
     const baseFreq =
       shot === 'SMASH'
         ? 620
-        : shot === 'TOPSPIN'
-          ? 520
-          : shot === 'CHOP'
-            ? 390
-            : isServe
-              ? 440
-              : 470;
-    const gainPeak = shot === 'SMASH' ? 0.42 : timing === 'PERFECT' ? 0.34 : 0.24;
+        : shot === 'FLICK'
+          ? 560
+          : shot === 'TOPSPIN'
+            ? 520
+            : shot === 'DROP'
+              ? 350
+              : shot === 'PUSH'
+                ? 410
+                : shot === 'CHOP'
+                  ? 390
+                  : isServe
+                    ? 440
+                    : 470;
+    const gainPeak = shot === 'SMASH' ? 0.42 : shot === 'DROP' ? 0.16 : timing === 'PERFECT' ? 0.34 : 0.24;
 
     // 1. Hollow ping-pong ball pop (short woody sine/triangle ping)
     const osc = ctx.createOscillator();

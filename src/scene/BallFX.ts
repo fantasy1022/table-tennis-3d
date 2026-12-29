@@ -31,15 +31,18 @@ const SHOT_COLORS: Record<InternalShot, number> = {
   CHOP: 0x38bdf8, // ice blue
   TOPSPIN: 0xf472b6, // magenta/amber pop
   SMASH: 0xfbbf24, // blazing gold
+  DROP: 0x2dd4bf, // soft short-game teal
+  PUSH: 0x38bdf8, // crisp backspin blue
+  FLICK: 0xf472b6, // electric flick magenta
   LOB: 0xe2e8f0, // soft silver-white
 };
 
-const MAX_TRAIL = 28;
+const MAX_TRAIL = 32;
 
 /**
  * Renders the 40mm broadcast-scaled table tennis ball, crisp projected contact shadow,
- * color-coded glowing trajectory ribbon trail, bounce/impact rings, particle sparks,
- * and subtle incoming landing/timing ring for crisp depth perception.
+ * spin-color-coded glowing trajectory ribbon trail, bounce/impact rings, particle sparks,
+ * short/long table landing ring telegraph, and 3D curved serve spin-arrow indicator.
  */
 export class BallFX {
   readonly group = new THREE.Group();
@@ -47,6 +50,20 @@ export class BallFX {
   private shadowMesh: THREE.Mesh;
   private targetRing: THREE.Mesh;
   private targetRingMat: THREE.MeshBasicMaterial;
+
+  // Table landing ring telegraph (short = glowing amber/cyan double ring; long = clean white/blue ring)
+  private landingGroup = new THREE.Group();
+  private landingOuter: THREE.Mesh;
+  private landingOuterMat: THREE.MeshBasicMaterial;
+  private landingInner: THREE.Mesh;
+  private landingInnerMat: THREE.MeshBasicMaterial;
+
+  // 3D curved spin-arrow around the ball in hand during serve (PRO vs REV)
+  private serveSpinGroup = new THREE.Group();
+  private serveSpinArc: THREE.Mesh;
+  private serveSpinArrow: THREE.Mesh;
+  private serveSpinMat: THREE.MeshBasicMaterial;
+  private spinPhase = 0;
 
   // Dynamic glowing ribbon trail
   private trailSamples: TrailSample[] = [];
@@ -111,7 +128,32 @@ export class BallFX {
     this.shadowMesh.rotation.x = -Math.PI / 2;
     this.group.add(this.shadowMesh);
 
-    // Subtle incoming contact indicator ring for player depth & smash cue
+    // Incoming table landing ring telegraph
+    this.landingOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.landingOuter = new THREE.Mesh(new THREE.RingGeometry(0.085, 0.118, 32), this.landingOuterMat);
+    this.landingOuter.rotation.x = -Math.PI / 2;
+
+    this.landingInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.landingInner = new THREE.Mesh(new THREE.RingGeometry(0.032, 0.056, 28), this.landingInnerMat);
+    this.landingInner.rotation.x = -Math.PI / 2;
+    this.landingGroup.add(this.landingOuter, this.landingInner);
+    this.group.add(this.landingGroup);
+
+    // Subtle incoming contact/smash ring
     this.targetRingMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
@@ -119,9 +161,39 @@ export class BallFX {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.055, 0.088, 28), this.targetRingMat);
+    this.targetRing = new THREE.Mesh(new THREE.RingGeometry(0.055, 0.082, 28), this.targetRingMat);
     this.targetRing.rotation.x = -Math.PI / 2;
     this.group.add(this.targetRing);
+
+    // 3D curved glowing spin-arrow orbiting the held ball during serve
+    this.serveSpinMat = new THREE.MeshBasicMaterial({
+      color: 0x2dd4bf,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const arcRadius = 0.115;
+    const arcAngle = Math.PI * 1.48;
+    const arcGeo = new THREE.TorusGeometry(arcRadius, 0.011, 12, 36, arcAngle);
+    arcGeo.rotateX(Math.PI / 2); // lay in horizontal XZ plane
+    this.serveSpinArc = new THREE.Mesh(arcGeo, this.serveSpinMat);
+
+    const arrowGeo = new THREE.ConeGeometry(0.028, 0.065, 14);
+    this.serveSpinArrow = new THREE.Mesh(arrowGeo, this.serveSpinMat);
+    // Position arrowhead at the leading tip of the arc
+    this.serveSpinArrow.position.set(
+      Math.cos(arcAngle) * arcRadius,
+      0,
+      -Math.sin(arcAngle) * arcRadius,
+    );
+    this.serveSpinArrow.rotation.order = 'YXZ';
+    this.serveSpinArrow.rotation.y = arcAngle;
+    this.serveSpinArrow.rotation.x = -Math.PI / 2;
+
+    this.serveSpinGroup.add(this.serveSpinArc, this.serveSpinArrow);
+    this.serveSpinGroup.visible = false;
+    this.group.add(this.serveSpinGroup);
 
     // Ribbon trail geometry (2 vertices per sample -> triangle strip indexed)
     this.trailPositions = new Float32Array(MAX_TRAIL * 2 * 3);
@@ -143,7 +215,7 @@ export class BallFX {
     this.trailMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -177,7 +249,6 @@ export class BallFX {
 
   spawnHitBurst(pos: V3, shot: InternalShot, perfect: boolean): void {
     const color = shot === 'SMASH' ? 0xfbbf24 : perfect ? 0xfef08a : SHOT_COLORS[shot];
-    // Impact shockwave ring facing camera
     const ringMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -197,8 +268,7 @@ export class BallFX {
       maxScale: shot === 'SMASH' ? 5.2 : perfect ? 4.0 : 2.5,
     });
 
-    // Spark particles
-    const count = shot === 'SMASH' ? 22 : perfect ? 16 : 9;
+    const count = shot === 'SMASH' ? 22 : perfect ? 16 : shot === 'DROP' ? 6 : 9;
     const positions = new Float32Array(count * 3);
     const vels = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -207,7 +277,7 @@ export class BallFX {
       positions[i * 3 + 2] = pos.z;
       const a = Math.random() * Math.PI * 2;
       const elev = (Math.random() - 0.3) * Math.PI * 0.6;
-      const spd = (shot === 'SMASH' ? 3.2 : 1.9) * (0.5 + Math.random() * 0.8);
+      const spd = (shot === 'SMASH' ? 3.2 : shot === 'DROP' ? 1.1 : 1.9) * (0.5 + Math.random() * 0.8);
       vels[i * 3] = Math.cos(a) * Math.cos(elev) * spd;
       vels[i * 3 + 1] = Math.sin(elev) * spd + 0.5;
       vels[i * 3 + 2] = Math.sin(a) * Math.cos(elev) * spd;
@@ -228,13 +298,27 @@ export class BallFX {
   }
 
   update(dt: number, mc: MatchController, camera: THREE.Camera): void {
+    this.spinPhase += dt;
     const b = mc.physics.ball;
     this.ballMesh.position.set(b.pos.x, b.pos.y, b.pos.z);
 
-    // Visual ball rotation from spin
+    // Visual ball rotation from 3D spin
     this.ballMesh.rotation.x += b.spin.x * dt * 0.4;
-    this.ballMesh.rotation.y += b.spin.y * dt * 0.4;
+    this.ballMesh.rotation.y += b.spin.y * dt * 0.45;
     this.ballMesh.rotation.z += b.spin.z * dt * 0.4;
+
+    // 3D curved spin-arrow around the held ball during player's serve
+    const showServeSpin = !mc.demo && mc.phase === 'serve' && mc.server === 'near' && mc.serveOptions.sidespin !== 'NONE';
+    this.serveSpinGroup.visible = showServeSpin;
+    if (showServeSpin) {
+      const isPro = mc.serveOptions.sidespin === 'PRO';
+      this.serveSpinGroup.position.set(b.pos.x, b.pos.y + 0.01, b.pos.z);
+      // Mirror on X to flip arrowhead direction between CCW (PRO) and CW (REV)
+      this.serveSpinGroup.scale.set(isPro ? 1 : -1, 1, 1);
+      this.serveSpinGroup.rotation.y = this.spinPhase * (isPro ? 3.2 : -3.2);
+      this.serveSpinMat.color.setHex(isPro ? 0x2dd4bf : 0xfb923c);
+      this.serveSpinMat.opacity = 0.72 + Math.sin(this.spinPhase * 6) * 0.2;
+    }
 
     // Contact shadow snaps to table surface when over the table, otherwise floor
     const overTable = onTable(b.pos.x, b.pos.z) && b.pos.y >= TABLE.height - 0.01;
@@ -245,35 +329,80 @@ export class BallFX {
     this.shadowMesh.scale.setScalar(sScale);
     (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = clamp(0.82 - hAbove * 0.42, 0.14, 0.82);
 
-    // Subtle incoming contact ring on near player's side so timing & smash opportunities feel crisp
+    // Landing ring telegraph + contact/smash ring on near player's half
     const nearPlan = !mc.demo ? mc.planOf('near') : null;
     if (mc.phase === 'rally' && nearPlan && mc.referee.awaiting !== 'far') {
       const rem = nearPlan.absT - mc.now;
+      const bounceRem = nearPlan.absBounce - mc.now;
+      const ballCrossedOrHeadingNear = b.pos.z > -0.35 || bounceRem < 0.75;
+
+      // 1. Table landing ring at bouncePos (short = glowing amber/cyan double pulse; long = clean white/blue)
+      if (ballCrossedOrHeadingNear && rem > -0.15 && bounceRem > -0.45) {
+        const bp = nearPlan.plan.bouncePos;
+        this.landingGroup.position.set(bp.x, TABLE.height + 0.006, bp.z);
+        const pulse = 0.5 + 0.5 * Math.sin(this.spinPhase * 11);
+        if (nearPlan.plan.isShortBall) {
+          this.landingOuterMat.color.setHex(0x22d3ee);
+          this.landingOuterMat.opacity = 0.65 + pulse * 0.3;
+          this.landingOuter.scale.setScalar(0.95 + pulse * 0.28);
+          this.landingInnerMat.color.setHex(0xfbbf24);
+          this.landingInnerMat.opacity = 0.88;
+          this.landingInner.scale.setScalar(1.0 + (1 - pulse) * 0.15);
+        } else {
+          this.landingOuterMat.color.setHex(0x93c5fd);
+          this.landingOuterMat.opacity = clamp(0.62 - Math.max(0, -bounceRem) * 1.4, 0.12, 0.62);
+          this.landingOuter.scale.setScalar(0.9 + clamp(Math.max(0, bounceRem), 0, 0.6) * 0.5);
+          this.landingInnerMat.color.setHex(0xf8fafc);
+          this.landingInnerMat.opacity = clamp(0.55 - Math.max(0, -bounceRem) * 1.2, 0.08, 0.55);
+          this.landingInner.scale.setScalar(0.85);
+        }
+      } else {
+        this.landingOuterMat.opacity = 0;
+        this.landingInnerMat.opacity = 0;
+      }
+
+      // 2. Ideal contact timing / smash cue ring
       if (rem > -0.18 && rem < 1.1) {
         const overNearTable = onTable(nearPlan.plan.pos.x, nearPlan.plan.pos.z);
         this.targetRing.position.set(
           nearPlan.plan.pos.x,
-          overNearTable ? TABLE.height + 0.006 : 0.008,
+          overNearTable ? TABLE.height + 0.008 : 0.008,
           nearPlan.plan.pos.z,
         );
         const pulse = clamp(1 - Math.abs(rem) * 1.1, 0.2, 1);
-        this.targetRingMat.color.setHex(nearPlan.plan.smashable ? 0xfbbf24 : Math.abs(rem) < 0.09 ? 0x4ade80 : 0x38bdf8);
-        this.targetRingMat.opacity = pulse * (nearPlan.plan.smashable ? 0.85 : 0.55);
-        const ringScale = 0.75 + clamp(Math.abs(rem), 0, 0.8) * 1.2;
+        this.targetRingMat.color.setHex(
+          nearPlan.plan.smashable
+            ? 0xfbbf24
+            : nearPlan.plan.isShortBall
+              ? 0x2dd4bf
+              : Math.abs(rem) < 0.09
+                ? 0x4ade80
+                : 0x38bdf8,
+        );
+        this.targetRingMat.opacity = pulse * (nearPlan.plan.smashable ? 0.88 : 0.5);
+        const ringScale = 0.72 + clamp(Math.abs(rem), 0, 0.8) * 1.1;
         this.targetRing.scale.setScalar(ringScale);
       } else {
         this.targetRingMat.opacity = 0;
       }
     } else {
+      this.landingOuterMat.opacity = 0;
+      this.landingInnerMat.opacity = 0;
       this.targetRingMat.opacity = 0;
     }
 
-    // Update trajectory ribbon trail
+    // Update trajectory ribbon trail (color-coded by sidespin & shot type)
     if (mc.phase === 'rally' && mc.physics.active) {
       const shot = mc.ballShot ?? 'HIT';
-      this.currentColor.setHex(SHOT_COLORS[shot]);
+      if (shot === 'SMASH') {
+        this.currentColor.setHex(0xfbbf24);
+      } else if (Math.abs(b.spin.y) >= 55) {
+        this.currentColor.setHex(b.spin.y > 0 ? 0x2dd4bf : 0xfb923c);
+      } else {
+        this.currentColor.setHex(SHOT_COLORS[shot]);
+      }
       const p = new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z);
-      if (this.trailSamples.length === 0 || p.distanceToSquared(this.lastBallPos) > 0.0004) {
+      if (this.trailSamples.length === 0 || p.distanceToSquared(this.lastBallPos) > 0.00035) {
         this.trailSamples.unshift({ pos: p, age: 0 });
         this.lastBallPos.copy(p);
         if (this.trailSamples.length > MAX_TRAIL) this.trailSamples.pop();
@@ -282,13 +411,18 @@ export class BallFX {
       this.trailSamples.length = 0;
     }
 
-    const maxAge = mc.ballShot === 'SMASH' ? 0.34 : 0.24;
+    const hasHeavySidespin = Math.abs(b.spin.y) >= 55;
+    const maxAge = mc.ballShot === 'SMASH' ? 0.36 : hasHeavySidespin ? 0.34 : 0.25;
     for (let i = this.trailSamples.length - 1; i >= 0; i--) {
       this.trailSamples[i].age += dt;
       if (this.trailSamples[i].age >= maxAge) this.trailSamples.splice(i, 1);
     }
 
-    this.rebuildTrailRibbon(camera, maxAge, mc.ballShot === 'SMASH' ? 0.044 : 0.028);
+    this.rebuildTrailRibbon(
+      camera,
+      maxAge,
+      mc.ballShot === 'SMASH' ? 0.044 : hasHeavySidespin ? 0.036 : 0.028,
+    );
 
     // Update bounce/hit rings
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -367,7 +501,6 @@ export class BallFX {
       this.trailPositions[vi + 4] = s.pos.y - side.y * w;
       this.trailPositions[vi + 5] = s.pos.z - side.z * w;
 
-      // Bright core transitioning to shot color
       const cr = this.currentColor.r * fade;
       const cg = this.currentColor.g * fade;
       const cb = this.currentColor.b * fade;

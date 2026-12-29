@@ -9,7 +9,8 @@ import { BallFX } from './scene/BallFX';
 import { CameraDirector, CameraMode } from './scene/CameraDirector';
 import { SoundEngine } from './audio/SoundEngine';
 import { BroadcastHUD, LobbySelection } from './ui/BroadcastHUD';
-import { ShotType } from './game/ShotSystem';
+import { ServeHand, ServeLength, ServeSidespin, ShotType, computeServe, defaultServeX, serveContact } from './game/ShotSystem';
+import { makeRng } from './game/math';
 
 class TableTennisApp {
   private renderer: THREE.WebGLRenderer;
@@ -71,16 +72,26 @@ class TableTennisApp {
       onCameraCycle: () => this.cycleCamera(),
       onToggleMute: () => this.toggleMute(),
       onTogglePause: () => this.togglePause(),
+      onServeHand: (h) => this.setServeHand(h),
+      onServeSidespin: (s) => this.setServeSidespin(s),
+      onServeLength: (l) => this.setServeLength(l),
+      onToggleHideWorldSpinHint: (hide) => {
+        this.lastSelection.hideWorldSpinHint = hide;
+        this.match.hideWorldSpinHint = hide;
+      },
     });
     this.lastSelection = { ...this.hud.selection };
     this.hud.setCameraLabel(this.cameraDirector.meta);
 
-    // 7. Input Controller (Desktop WASD/Arrows/J/K/L/Space/C/M/Esc + Mobile Joystick/Shot buttons)
+    // 7. Input Controller (Desktop WASD/Arrows/J/K/L/Space/F/Q/E/R/C/M/Esc + Mobile Joystick/Shot buttons)
     this.input = new InputController({
       onShot: (shot) => this.handleShot(shot),
       onCameraCycle: () => this.cycleCamera(),
       onToggleMute: () => this.toggleMute(),
       onTogglePause: () => this.togglePause(),
+      onToggleServeHand: () => this.toggleServeHand(),
+      onShiftServeSidespin: (delta) => this.shiftServeSidespin(delta),
+      onToggleServeLength: () => this.toggleServeLength(),
       onFirstGesture: () => this.sound.unlock(),
     });
     this.input.bindJoystick(this.hud.joystickBase, this.hud.joystickThumb);
@@ -101,7 +112,15 @@ class TableTennisApp {
         inLobby: this.inLobby,
         cameraMode: this.cameraDirector.mode,
         phase: this.match.phase,
+        server: this.match.server,
         rally: this.match.rally,
+        serveOptions: { ...this.match.serveOptions },
+        shortGameMode: this.match.shortGameMode,
+        incomingSpin: this.match.incomingSpinTelegraph,
+        nearZ: this.match.athletes.near.z,
+        nearStepIn: this.match.athletes.near.stepIn,
+        ballPos: { ...this.match.physics.ball.pos },
+        ballSpin: { ...this.match.physics.ball.spin },
         nearGLB: this.nearRig.loadedGLB,
         farGLB: this.farRig.loadedGLB,
         score: { points: this.match.score.points, games: this.match.score.games },
@@ -111,6 +130,60 @@ class TableTennisApp {
         this.hud.setCameraLabel(this.cameraDirector.meta);
       },
       pressShot: (s: ShotType) => this.handleShot(s),
+      setServeOptions: (opts: { hand?: ServeHand; sidespin?: ServeSidespin; length?: ServeLength }) => {
+        if (opts.hand) this.setServeHand(opts.hand);
+        if (opts.sidespin) this.setServeSidespin(opts.sidespin);
+        if (opts.length) this.setServeLength(opts.length);
+      },
+      setInput: (mx: number, my: number) => {
+        this.input.moveX = mx;
+        this.input.moveY = my;
+      },
+      stepFrames: (n: number, dt = 1 / 60) => {
+        for (let i = 0; i < n; i++) {
+          this.match.input.moveX = this.input.moveX;
+          this.match.input.moveY = this.input.moveY;
+          this.match.update(dt);
+          this.processMatchEvents(this.match.drainEvents());
+          this.nearRig.update(dt, this.match.athletes.near);
+          this.farRig.update(dt, this.match.athletes.far);
+          this.ballFX.update(dt, this.match, this.camera);
+          this.cameraDirector.update(
+            dt,
+            this.match.physics.ball.pos,
+            this.match.athletes.near.x,
+            this.inLobby,
+            this.match.athletes.near.stepIn,
+          );
+          if (!this.inLobby) this.hud.syncMatch(this.match, dt);
+        }
+        this.renderer.render(this.scene, this.camera);
+      },
+      /** Launch an authentic legal short heavy-spin serve from far to near for deterministic visual inspection. */
+      triggerIncomingShortBall: () => {
+        this.match.score.points.near = 1;
+        this.match.score.points.far = 1;
+        this.match.referee.startServe('far');
+        this.match.referee.onHit('far');
+        const c = serveContact('far', defaultServeX('far', 'FH'));
+        const srv = computeServe('far', 'CHOP', c, 0, makeRng(9), 0, {
+          hand: 'FH',
+          sidespin: 'PRO',
+          length: 'SHORT',
+        });
+        this.match.physics.reset(c);
+        this.match.phase = 'rally';
+        this.match.rally = 1;
+        this.match.ballShot = 'CHOP';
+        this.match.athletes.far.holdingBall = false;
+        this.match.athletes.near.holdingBall = false;
+        this.match.athletes.near.x = 0;
+        this.match.athletes.near.z = 1.95;
+        this.match.physics.launch(srv.vel, srv.spin, c);
+        const mcAny = this.match as unknown as { planFor: (side: 'near' | 'far') => void };
+        mcAny.planFor('near');
+        this.hud.showBanner('SERVE • 正手順側下短', this.match.opponent.name, 'default', 2.0);
+      },
     };
 
     requestAnimationFrame(this.loop);
@@ -121,6 +194,7 @@ class TableTennisApp {
       format: 'BO3_11',
       difficulty: 'PRO',
       opponentId: this.lastSelection.opponentId,
+      hideWorldSpinHint: this.lastSelection.hideWorldSpinHint,
       demo: true,
     });
   }
@@ -143,11 +217,53 @@ class TableTennisApp {
       format: sel.format,
       difficulty: sel.difficulty,
       opponentId: sel.opponentId,
+      hideWorldSpinHint: sel.hideWorldSpinHint,
     });
     this.farRig.setKit(this.match.opponent);
     this.match.start();
     this.hud.showMatchHUD();
+    this.hud.syncServeOptions(this.match.serveOptions);
     this.hud.showBanner('GAME 1 • LOVE ALL', `${this.match.player.name} vs ${this.match.opponent.name}`, 'default', 1.8);
+  }
+
+  private canAdjustServe(): boolean {
+    return !this.inLobby && !this.match.paused && this.match.phase === 'serve' && this.match.server === 'near';
+  }
+
+  private setServeHand(hand: ServeHand): void {
+    if (!this.canAdjustServe()) return;
+    this.match.setServeHand(hand);
+    this.hud.syncServeOptions(this.match.serveOptions);
+  }
+
+  private toggleServeHand(): void {
+    if (!this.canAdjustServe()) return;
+    this.match.toggleServeHand();
+    this.hud.syncServeOptions(this.match.serveOptions);
+  }
+
+  private setServeSidespin(spin: ServeSidespin): void {
+    if (!this.canAdjustServe()) return;
+    this.match.setServeSidespin(spin);
+    this.hud.syncServeOptions(this.match.serveOptions);
+  }
+
+  private shiftServeSidespin(delta: -1 | 1): void {
+    if (!this.canAdjustServe()) return;
+    this.match.shiftServeSidespin(delta);
+    this.hud.syncServeOptions(this.match.serveOptions);
+  }
+
+  private setServeLength(length: ServeLength): void {
+    if (!this.canAdjustServe()) return;
+    this.match.setServeLength(length);
+    this.hud.syncServeOptions(this.match.serveOptions);
+  }
+
+  private toggleServeLength(): void {
+    if (!this.canAdjustServe()) return;
+    this.match.toggleServeLength();
+    this.hud.syncServeOptions(this.match.serveOptions);
   }
 
   private handleShot(shot: ShotType): void {
@@ -193,15 +309,19 @@ class TableTennisApp {
           break;
 
         case 'hit':
-          this.ballFX.spawnHitBurst(ev.pos, ev.ballShot, ev.timing === 'PERFECT');
+          this.ballFX.spawnHitBurst(ev.pos, ev.ballShot, ev.timing === 'PERFECT' && !ev.penalty);
           if (!this.inLobby) {
             this.sound.playPaddleHit(ev.ballShot, ev.timing, ev.shot === 'SERVE');
-            if (ev.side === 'near' && ev.timing) {
-              this.hud.showTiming(ev.timing, ev.ballShot === 'SMASH');
+            if (ev.shot === 'SERVE' && ev.serveTag) {
+              const serverName = ev.side === 'near' ? this.match.player.name : this.match.opponent.name;
+              this.hud.showBanner(ev.serveTag, serverName, 'default', 1.45);
+            }
+            if (ev.side === 'near' && (ev.timing || ev.penalty)) {
+              this.hud.showTiming(ev.timing ?? 'GOOD', ev.ballShot === 'SMASH', ev.penalty ?? null);
             }
             if (ev.ballShot === 'SMASH') {
               this.cameraDirector.triggerImpact(1.0);
-            } else if (ev.side === 'near' && ev.timing === 'PERFECT') {
+            } else if (ev.side === 'near' && ev.timing === 'PERFECT' && !ev.penalty) {
               this.cameraDirector.triggerImpact(0.55);
             }
           }
@@ -251,7 +371,6 @@ class TableTennisApp {
 
         case 'match':
           if (this.inLobby) {
-            // Restart continuous attract loop in lobby
             this.match = this.createDemoMatch();
             this.match.start();
           } else {
@@ -289,7 +408,13 @@ class TableTennisApp {
     this.nearRig.update(dt, this.match.athletes.near);
     this.farRig.update(dt, this.match.athletes.far);
     this.ballFX.update(dt, this.match, this.camera);
-    this.cameraDirector.update(dt, this.match.physics.ball.pos, this.match.athletes.near.x, this.inLobby);
+    this.cameraDirector.update(
+      dt,
+      this.match.physics.ball.pos,
+      this.match.athletes.near.x,
+      this.inLobby,
+      this.match.athletes.near.stepIn,
+    );
 
     // Update HUD
     if (!this.inLobby) {
