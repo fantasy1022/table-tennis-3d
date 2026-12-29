@@ -5,24 +5,29 @@ import { AthleteState, SwingKind } from '../game/MatchController';
 import { OpponentProfile } from '../game/AIController';
 import { Side } from '../game/constants';
 import { clamp, damp, lerp } from '../game/math';
+import { buildHumanAthlete, BuiltHumanAthlete } from './HumanAthleteMesh';
 
 /**
- * Drop-in Mixamo / humanoid GLB replacement contract.
- * Replace `url` with any Mixamo-rigged `.glb` stored in `public/models/`
- * (standard `mixamorig:*` bone names or unprefixed Mixamo names are both supported).
+ * Optional drop-in Mixamo / humanoid GLB override contract.
+ * By default (`customModelUrl` omitted), `PlayerRig` renders the built-in
+ * sculpted 3D SkinnedMesh human table tennis athletes with per-country jerseys,
+ * hairstyles, skin tones, athletic shorts, ribbed socks, and court sneakers.
  *
- * Bundled default asset: `public/models/Xbot.glb`
- * Source: Three.js official examples (`examples/models/gltf/Xbot.glb`)
- * License: MIT License (Three.js / Mixamo sample character).
+ * To override with a custom Mixamo-rigged `.glb` stored in `public/models/`:
+ *   set `DEFAULT_PLAYER_MODEL.customModelUrl = './models/your-athlete.glb'`
+ * (standard `mixamorig:*` bone names or unprefixed Mixamo names are both supported).
  */
 export interface PlayerModelConfig {
-  url: string;
+  /** Optional custom Mixamo `.glb` URL override. Omit to use built-in human athletes. */
+  customModelUrl?: string;
+  /** Backwards-compatible alias for `customModelUrl`. */
+  url?: string;
   /** Optional uniform scale override if a custom GLB is not ~1.8m tall. */
   scale?: number;
 }
 
 export const DEFAULT_PLAYER_MODEL: PlayerModelConfig = {
-  url: './models/Xbot.glb',
+  customModelUrl: undefined,
 };
 
 interface RigBones {
@@ -51,13 +56,17 @@ interface RigBones {
 let cachedGLTF: Promise<GLTF> | null = null;
 let cachedUrl = '';
 
-/** Load and cache the bundled GLB once so both players share one HTTP 200 fetch. */
+/** Load and cache a custom Mixamo GLB once so both players share one fetch. */
 export function loadPlayerModel(config: PlayerModelConfig = DEFAULT_PLAYER_MODEL): Promise<GLTF> {
-  if (cachedGLTF && cachedUrl === config.url) return cachedGLTF;
-  cachedUrl = config.url;
+  const url = config.customModelUrl ?? config.url;
+  if (!url) {
+    return Promise.reject(new Error('No customModelUrl configured (using built-in human athlete rig).'));
+  }
+  if (cachedGLTF && cachedUrl === url) return cachedGLTF;
+  cachedUrl = url;
   const loader = new GLTFLoader();
   cachedGLTF = new Promise<GLTF>((resolve, reject) => {
-    loader.load(config.url, resolve, undefined, reject);
+    loader.load(url, resolve, undefined, reject);
   });
   return cachedGLTF;
 }
@@ -67,29 +76,29 @@ function createPaddleMesh(): THREE.Group {
   const paddle = new THREE.Group();
 
   // Blade wood core (oval 15.2cm x 15.8cm, 6mm thick)
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0xd4a373, roughness: 0.55, metalness: 0.05 });
-  const edgeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.2 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0xd4a373, roughness: 0.58, metalness: 0.02 });
+  const edgeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.1 });
   const redRubberMat = new THREE.MeshStandardMaterial({
     color: 0xdc2626,
     emissive: 0x7f1d1d,
-    emissiveIntensity: 0.14,
-    roughness: 0.32,
-    metalness: 0.06,
+    emissiveIntensity: 0.1,
+    roughness: 0.36,
+    metalness: 0.03,
   });
   const blackRubberMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
-    roughness: 0.34,
-    metalness: 0.08,
+    roughness: 0.38,
+    metalness: 0.04,
   });
 
-  // Slightly oversized ~1.22x for clean broadcast camera readability
-  const bladeRadius = 0.094;
+  // Slightly oversized ~1.18x for clean broadcast camera readability
+  const bladeRadius = 0.091;
   const bladeGeo = new THREE.CylinderGeometry(bladeRadius, bladeRadius, 0.008, 28);
   bladeGeo.rotateX(Math.PI / 2); // flat faces along +/-Z
   bladeGeo.scale(0.95, 1.05, 1);
 
   const bladeCore = new THREE.Mesh(bladeGeo, edgeMat);
-  bladeCore.position.set(0, 0.135, 0);
+  bladeCore.position.set(0, 0.132, 0);
   bladeCore.castShadow = true;
   paddle.add(bladeCore);
 
@@ -98,15 +107,15 @@ function createPaddleMesh(): THREE.Group {
   rubberGeo.rotateX(Math.PI / 2);
   rubberGeo.scale(0.95, 1.05, 1);
   const redFace = new THREE.Mesh(rubberGeo, redRubberMat);
-  redFace.position.set(0, 0.135, 0.005);
+  redFace.position.set(0, 0.132, 0.005);
   paddle.add(redFace);
 
   // Black rubber (-Z backhand side)
   const blackFace = new THREE.Mesh(rubberGeo, blackRubberMat);
-  blackFace.position.set(0, 0.135, -0.005);
+  blackFace.position.set(0, 0.132, -0.005);
   paddle.add(blackFace);
 
-  // Flared ergonomic wooden handle with colored stripe
+  // Flared ergonomic wooden handle with colored inlay stripe
   const handleGeo = new THREE.CylinderGeometry(0.014, 0.019, 0.105, 14);
   handleGeo.scale(1.1, 1, 0.72);
   const handle = new THREE.Mesh(handleGeo, woodMat);
@@ -116,7 +125,7 @@ function createPaddleMesh(): THREE.Group {
 
   const gripBand = new THREE.Mesh(
     new THREE.CylinderGeometry(0.0155, 0.0175, 0.036, 14),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 }),
   );
   gripBand.scale.set(1.12, 1, 0.75);
   gripBand.position.set(0, 0.018, 0);
@@ -126,21 +135,22 @@ function createPaddleMesh(): THREE.Group {
 }
 
 /**
- * Rigged 3D table tennis athlete backed by the bundled MIT-licensed `Xbot.glb`
- * with procedural skeletal strokes, footwork lean, ready bounce, team kits, and paddle attachment.
+ * Rigged 3D human table tennis athlete with smooth SkinnedMesh anatomy,
+ * national team jerseys, sculpted hair & face, procedural skeletal strokes,
+ * grounded footwork, and optional Mixamo `.glb` drop-in override support.
  */
 export class PlayerRig {
   readonly group = new THREE.Group();
   readonly side: Side;
   loadedGLB = false;
+  ready = false;
+  modelKind: 'human' | 'custom-glb' = 'human';
 
   private modelRoot = new THREE.Group();
   private bones: RigBones = {};
-  private hipsRestY = 104;
-  private surfaceMat: THREE.MeshStandardMaterial | null = null;
-  private jointsMat: THREE.MeshStandardMaterial | null = null;
-  private accentMat: THREE.MeshStandardMaterial | null = null;
-  private kitMaterials: THREE.MeshStandardMaterial[] = [];
+  private hipsRestY = 0.94;
+  private humanRig: BuiltHumanAthlete | null = null;
+  private customMaterials: THREE.MeshStandardMaterial[] = [];
   private paddleGroup: THREE.Group;
   private shadowBlob: THREE.Mesh;
 
@@ -149,16 +159,16 @@ export class PlayerRig {
   private leanX = 0;
   private leanZ = 0;
   private stridePhase = 0;
-  private currentKit: [number, number, number];
-  private isFallback = false;
+  private currentProfile: OpponentProfile;
+  private isCustomGLB = false;
 
   constructor(side: Side, profile: OpponentProfile) {
     this.side = side;
-    this.currentKit = [...profile.kit];
+    this.currentProfile = { ...profile, kit: [...profile.kit] };
     this.paddleGroup = createPaddleMesh();
 
     // Near player stands at +Z and faces -Z; far player stands at -Z and faces +Z.
-    // Xbot.glb faces +Z by default.
+    // Built-in human skeleton faces +Z in local space.
     this.modelRoot.rotation.y = side === 'near' ? Math.PI : 0;
     this.group.add(this.modelRoot);
 
@@ -168,7 +178,7 @@ export class PlayerRig {
     sc.height = 128;
     const ctx = sc.getContext('2d')!;
     const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 58);
-    g.addColorStop(0, 'rgba(0,0,0,0.52)');
+    g.addColorStop(0, 'rgba(0,0,0,0.48)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
@@ -177,62 +187,63 @@ export class PlayerRig {
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }),
     );
     this.shadowBlob.rotation.x = -Math.PI / 2;
-    this.shadowBlob.position.y = 0.005;
+    this.shadowBlob.position.y = 0.004;
     this.group.add(this.shadowBlob);
+
+    // Mount built-in sculpted 3D human athlete immediately (zero network latency!)
+    this.mountBuiltInHuman();
   }
 
   async init(config: PlayerModelConfig = DEFAULT_PLAYER_MODEL): Promise<void> {
+    const customUrl = config.customModelUrl ?? config.url;
+    if (!customUrl) {
+      if (!this.humanRig) this.mountBuiltInHuman();
+      this.loadedGLB = false;
+      this.modelKind = 'human';
+      this.ready = true;
+      return;
+    }
     try {
       const gltf = await loadPlayerModel(config);
-      this.mountGLB(gltf, config.scale ?? 1.0);
+      this.mountCustomGLB(gltf, config.scale ?? 1.0);
       this.loadedGLB = true;
+      this.modelKind = 'custom-glb';
+      this.ready = true;
     } catch (err) {
-      console.warn('[PlayerRig] GLB load failed, activating fallback articulated rig:', err);
-      this.buildFallbackRig();
+      console.warn('[PlayerRig] Custom GLB load failed, using built-in human athlete rig:', err);
+      if (!this.humanRig) this.mountBuiltInHuman();
       this.loadedGLB = false;
+      this.modelKind = 'human';
+      this.ready = true;
     }
   }
 
-  private mountGLB(gltf: GLTF, scaleOverride: number): void {
+  private mountBuiltInHuman(): void {
     this.clearModelRoot();
-    this.isFallback = false;
+    this.isCustomGLB = false;
+    this.modelKind = 'human';
+
+    const built = buildHumanAthlete(this.currentProfile);
+    this.humanRig = built;
+    this.bones = built.bones;
+    this.hipsRestY = built.hipsRestY;
+    built.paddleAnchor.add(this.paddleGroup);
+    this.modelRoot.add(built.root);
+    this.ready = true;
+  }
+
+  private mountCustomGLB(gltf: GLTF, scaleOverride: number): void {
+    this.clearModelRoot();
+    this.isCustomGLB = true;
 
     const clone = SkeletonUtils.clone(gltf.scene);
     clone.scale.multiplyScalar(scaleOverride);
-
-    // Team kit PBR materials: crisp, readable under stadium spotlights
-    const [primaryHex, secondaryHex, accentHex] = this.currentKit;
-    this.surfaceMat = new THREE.MeshStandardMaterial({
-      color: primaryHex,
-      emissive: new THREE.Color(primaryHex).multiplyScalar(0.14),
-      roughness: 0.42,
-      metalness: 0.14,
-    });
-    this.jointsMat = new THREE.MeshStandardMaterial({
-      color: secondaryHex,
-      emissive: new THREE.Color(secondaryHex).multiplyScalar(0.1),
-      roughness: 0.52,
-      metalness: 0.22,
-    });
-    this.accentMat = new THREE.MeshStandardMaterial({
-      color: accentHex,
-      emissive: new THREE.Color(accentHex).multiplyScalar(0.28),
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    this.kitMaterials = [this.surfaceMat, this.jointsMat, this.accentMat];
 
     clone.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        const name = mesh.name.toLowerCase();
-        if (name.includes('joint')) {
-          mesh.material = this.jointsMat!;
-        } else {
-          mesh.material = this.surfaceMat!;
-        }
       }
     });
 
@@ -243,8 +254,19 @@ export class PlayerRig {
       this.hipsRestY = this.bones.hips.position.y;
     }
 
-    // Attach athletic accent gear (wristband, headband, chest/back stripe) + 3D paddle
-    this.attachGearToSkeleton();
+    // Attach 3D shakehand paddle to rightHand bone of custom Mixamo GLB
+    this.modelRoot.updateMatrixWorld(true);
+    if (this.bones.rightHand) {
+      const ws = new THREE.Vector3();
+      this.bones.rightHand.getWorldScale(ws);
+      const s = ws.x > 1e-4 ? 1 / ws.x : 1;
+      const holder = new THREE.Group();
+      holder.scale.setScalar(s);
+      holder.position.set(-0.07 * s, -0.005 * s, 0.02 * s);
+      holder.rotation.set(0.14, 0.12, Math.PI / 2 - 0.18);
+      holder.add(this.paddleGroup);
+      this.bones.rightHand.add(holder);
+    }
   }
 
   private bindBones(root: THREE.Object3D): void {
@@ -279,171 +301,23 @@ export class PlayerRig {
     };
   }
 
-  private attachGearToSkeleton(): void {
-    // Compute world scale on rightHand so meter-scale accessories render at true size
-    // (Mixamo Armature uses 0.01 cm->m scale, so inverse scale is ~100).
-    this.modelRoot.updateMatrixWorld(true);
-    const invScale = (bone: THREE.Object3D): number => {
-      const ws = new THREE.Vector3();
-      bone.getWorldScale(ws);
-      return ws.x > 1e-4 ? 1 / ws.x : 1;
-    };
-
-    if (this.bones.rightHand) {
-      const holder = new THREE.Group();
-      const s = invScale(this.bones.rightHand);
-      holder.scale.setScalar(s);
-      // RightHand extends along -X in T-pose. Orient shakehand grip naturally outward & slightly forward.
-      holder.position.set(-0.07 * s, -0.005 * s, 0.02 * s);
-      holder.rotation.set(0.15, 0.12, Math.PI / 2 - 0.18);
-      holder.add(this.paddleGroup);
-      this.bones.rightHand.add(holder);
-    }
-
-    // Athletic wristband on right forearm
-    if (this.bones.rightForeArm && this.accentMat) {
-      const s = invScale(this.bones.rightForeArm);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.042, 0.062, 18), this.accentMat);
-      band.scale.setScalar(s);
-      band.rotation.z = Math.PI / 2;
-      band.position.set(-0.22 * s, 0, 0);
-      this.bones.rightForeArm.add(band);
-    }
-
-    // Athletic wristband on left forearm (subtle symmetry)
-    if (this.bones.leftForeArm && this.accentMat) {
-      const s = invScale(this.bones.leftForeArm);
-      const bandL = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.041, 0.052, 18), this.accentMat);
-      bandL.scale.setScalar(s);
-      bandL.rotation.z = Math.PI / 2;
-      bandL.position.set(0.22 * s, 0, 0);
-      this.bones.leftForeArm.add(bandL);
-    }
-
-    // Cleanly fitted athletic headband around brow (sized to avoid head clipping)
-    if (this.bones.head && this.accentMat) {
-      const s = invScale(this.bones.head);
-      const headband = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.013, 12, 28), this.accentMat);
-      headband.scale.set(0.92 * s, 1.04 * s, s);
-      headband.rotation.x = Math.PI / 2 + 0.1;
-      headband.position.set(0, 0.145 * s, 0.008 * s);
-      this.bones.head.add(headband);
-    }
-  }
-
-  /** Clean fallback articulated humanoid rig used ONLY if GLB loading ever fails. */
-  private buildFallbackRig(): void {
-    this.clearModelRoot();
-    this.isFallback = true;
-    const [primaryHex, secondaryHex, accentHex] = this.currentKit;
-
-    this.surfaceMat = new THREE.MeshStandardMaterial({ color: primaryHex, roughness: 0.45, metalness: 0.1 });
-    this.jointsMat = new THREE.MeshStandardMaterial({ color: secondaryHex, roughness: 0.55 });
-    this.accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.35 });
-    this.kitMaterials = [this.surfaceMat, this.jointsMat, this.accentMat];
-
-    const hips = new THREE.Group();
-    hips.position.y = 0.96;
-    this.hipsRestY = 0.96;
-    this.modelRoot.add(hips);
-
-    const spine = new THREE.Group();
-    spine.position.y = 0.08;
-    hips.add(spine);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.22), this.surfaceMat);
-    torso.position.y = 0.26;
-    torso.castShadow = true;
-    spine.add(torso);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 14), this.jointsMat);
-    head.position.y = 0.63;
-    head.castShadow = true;
-    spine.add(head);
-
-    const makeArm = (sx: number) => {
-      const arm = new THREE.Group();
-      arm.position.set(sx * 0.24, 0.46, 0);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.28, 10), this.surfaceMat!);
-      upper.rotation.z = Math.PI / 2;
-      upper.position.x = sx * 0.14;
-      arm.add(upper);
-
-      const fore = new THREE.Group();
-      fore.position.set(sx * 0.28, 0, 0);
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.032, 0.26, 10), this.jointsMat!);
-      lower.rotation.z = Math.PI / 2;
-      lower.position.x = sx * 0.13;
-      fore.add(lower);
-      arm.add(fore);
-      spine.add(arm);
-      return { arm, fore };
-    };
-
-    const r = makeArm(-1);
-    const l = makeArm(1);
-    const hand = new THREE.Group();
-    hand.position.set(-0.26, 0, 0);
-    const holder = new THREE.Group();
-    holder.rotation.set(0.15, 0.12, Math.PI / 2 - 0.18);
-    holder.add(this.paddleGroup);
-    hand.add(holder);
-    r.fore.add(hand);
-
-    const makeLeg = (sx: number) => {
-      const up = new THREE.Group();
-      up.position.set(sx * 0.11, -0.04, 0);
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.44, 10), this.jointsMat!);
-      thigh.position.y = -0.22;
-      up.add(thigh);
-      const leg = new THREE.Group();
-      leg.position.y = -0.44;
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.038, 0.44, 10), this.surfaceMat!);
-      shin.position.y = -0.22;
-      leg.add(shin);
-      up.add(leg);
-      hips.add(up);
-      return { up, leg };
-    };
-    const rl = makeLeg(-1);
-    const ll = makeLeg(1);
-
-    this.bones = {
-      hips,
-      spine,
-      head,
-      rightArm: r.arm,
-      rightForeArm: r.fore,
-      rightHand: hand,
-      leftArm: l.arm,
-      leftForeArm: l.fore,
-      rightUpLeg: rl.up,
-      rightLeg: rl.leg,
-      leftUpLeg: ll.up,
-      leftLeg: ll.leg,
-    };
-  }
-
   private clearModelRoot(): void {
+    if (this.paddleGroup.parent) {
+      this.paddleGroup.parent.remove(this.paddleGroup);
+    }
+    if (this.humanRig) {
+      this.humanRig.dispose();
+      this.humanRig = null;
+    }
     while (this.modelRoot.children.length > 0) {
       this.modelRoot.remove(this.modelRoot.children[0]);
     }
   }
 
   setKit(profile: OpponentProfile): void {
-    this.currentKit = [...profile.kit];
-    const [primaryHex, secondaryHex, accentHex] = this.currentKit;
-    if (this.surfaceMat) {
-      this.surfaceMat.color.setHex(primaryHex);
-      this.surfaceMat.emissive.setHex(primaryHex).multiplyScalar(0.14);
-    }
-    if (this.jointsMat) {
-      this.jointsMat.color.setHex(secondaryHex);
-      this.jointsMat.emissive.setHex(secondaryHex).multiplyScalar(0.1);
-    }
-    if (this.accentMat) {
-      this.accentMat.color.setHex(accentHex);
-      this.accentMat.emissive.setHex(accentHex).multiplyScalar(0.28);
+    this.currentProfile = { ...profile, kit: [...profile.kit] };
+    if (this.humanRig) {
+      this.humanRig.applyAppearance(this.currentProfile);
     }
   }
 
@@ -463,16 +337,15 @@ export class PlayerRig {
 
     // Base athletic table tennis crouch & lively split-step ready bounce
     const readyBounce = Math.sin(this.phase * 5.2 + (this.side === 'far' ? 1.7 : 0)) * 0.5 + 0.5;
-    const crouchScale = this.isFallback ? 0.01 : 1; // Hips translation is in cm for Xbot.glb
 
     // Default athletic ready pose values
     let spineTwistY = 0;
-    let spineBendX = 0.2 + readyBounce * 0.025;
+    let spineBendX = 0.21 + readyBounce * 0.024;
     let rArmZ = 0.88; // lower right arm from T-pose
-    let rArmY = 0.45; // bring right arm slightly forward
-    let rArmX = 0.18;
-    let rForeY = 1.05; // bend right elbow forward
-    let rForeZ = -0.22;
+    let rArmY = 0.46; // bring right arm slightly forward
+    let rArmX = 0.16;
+    let rForeY = 1.04; // bend right elbow forward
+    let rForeZ = -0.20;
     let rHandX = 0;
     let rHandY = 0.15;
     let rHandZ = 0;
@@ -488,9 +361,9 @@ export class PlayerRig {
       rForeY = 0.92;
     } else {
       spineTwistY += 0.16;
-      rArmY += 0.46;
+      rArmY += 0.44;
       rArmZ = 0.78;
-      rForeY = 1.28;
+      rForeY = 1.26;
     }
 
     // Holding ball / serve toss pose (authentic FH sideways vs BH squared stances)
@@ -503,9 +376,9 @@ export class PlayerRig {
         lArmY = -0.95;
         lForeY = -0.92;
         rArmZ = 0.82;
-        rArmY = 1.05;
-        rArmX = -0.18;
-        rForeY = 1.48;
+        rArmY = 1.02;
+        rArmX = -0.16;
+        rForeY = 1.44;
         rHandY = state.serveSidespin === 'REV' ? 0.32 : -0.25;
       } else {
         // Forehand serve: deep sideways torso twist, ball held out on left side
@@ -530,8 +403,8 @@ export class PlayerRig {
         lArmY = -0.95;
         lForeY = -0.72 + lift * 0.24;
         rArmZ = 0.78;
-        rArmY = 1.18;
-        rForeY = 1.56;
+        rArmY = 1.14;
+        rForeY = 1.52;
       } else {
         spineTwistY = -0.7;
         spineBendX = 0.24;
@@ -582,41 +455,62 @@ export class PlayerRig {
     if (state.celebrate > 0) {
       const c = clamp(state.celebrate / 0.4, 0, 1);
       const pump = Math.sin(this.phase * 14) * 0.14;
-      spineBendX = lerp(spineBendX, -0.05, c);
-      rArmZ = lerp(rArmZ, -0.75 + pump, c);
+      spineBendX = lerp(spineBendX, -0.04, c);
+      rArmZ = lerp(rArmZ, -0.68 + pump, c);
       rArmY = lerp(rArmY, 0.35, c);
-      rForeY = lerp(rForeY, 1.35, c);
-      lArmZ = lerp(lArmZ, 0.55 - pump, c);
+      rForeY = lerp(rForeY, 1.32, c);
+      lArmZ = lerp(lArmZ, 0.52 - pump, c);
       lArmY = lerp(lArmY, -0.25, c);
-      lForeY = lerp(lForeY, -1.25, c);
+      lForeY = lerp(lForeY, -1.22, c);
     }
 
     // Apply skeletal transforms cleanly
     const b = this.bones;
     const stride = clamp(moveSpeed * 0.22, 0, 0.42);
     const legSwing = Math.sin(this.stridePhase) * stride;
-    const kneeBendBase = 0.46 + readyBounce * 0.06 + stepIn * 0.22;
+    const kneeBendBase = 0.46 + readyBounce * 0.055 + stepIn * 0.24;
+    const lungeFwd = stepIn * 0.46;
+
+    const rHipX = -kneeBendBase * 0.65 - lungeFwd + legSwing;
+    const rHipZ = -0.17;
+    const rKneeX = kneeBendBase * 1.15 + lungeFwd * 0.7 - Math.min(0, legSwing * 0.5);
+
+    const lHipX = -kneeBendBase * 0.65 + lungeFwd * 0.55 - legSwing;
+    const lHipZ = 0.17;
+    const lKneeX = kneeBendBase * 1.15 - lungeFwd * 0.2 + Math.max(0, legSwing * 0.5);
 
     if (b.hips) {
-      const drop = (9.5 + readyBounce * 2.2 + stepIn * 11.0 + (state.celebrate > 0 ? -7 : 0)) * crouchScale;
-      b.hips.position.y = this.hipsRestY - drop;
-      b.hips.rotation.set(this.leanZ * 0.4 + stepIn * 0.16, spineTwistY * 0.28, -this.leanX * 0.65);
+      if (!this.isCustomGLB) {
+        // Analytically plant the lowest court sneaker sole flush on y = 0.00m
+        const rReach = (0.43 * Math.cos(rHipX) + 0.41 * Math.cos(rHipX + rKneeX)) * Math.cos(rHipZ) + 0.10;
+        const lReach = (0.43 * Math.cos(lHipX) + 0.41 * Math.cos(lHipX + lKneeX)) * Math.cos(lHipZ) + 0.10;
+        const celebHop = state.celebrate > 0 ? Math.max(0, Math.sin(this.phase * 10)) * 0.035 : 0;
+        b.hips.position.y = Math.max(rReach, lReach) + celebHop;
+      } else {
+        const drop = 9.5 + readyBounce * 2.2 + stepIn * 11.0 + (state.celebrate > 0 ? -7 : 0);
+        b.hips.position.y = this.hipsRestY - drop;
+      }
+      b.hips.rotation.set(this.leanZ * 0.35 + stepIn * 0.14, spineTwistY * 0.28, -this.leanX * 0.55);
     }
-    if (b.spine) b.spine.rotation.set(spineBendX * 0.52, spineTwistY * 0.42, this.leanX * 0.35);
-    if (b.spine1) b.spine1.rotation.set(spineBendX * 0.48, spineTwistY * 0.38, 0);
-    if (b.spine2) b.spine2.rotation.set(spineBendX * 0.32, spineTwistY * 0.3, 0);
-    if (b.neck) b.neck.rotation.set(-spineBendX * 0.45, -spineTwistY * 0.35, 0);
-    if (b.head) b.head.rotation.set(-spineBendX * 0.35, -spineTwistY * 0.3, 0);
 
-    // Legs (wide athletic stance + forward lunge when stepping into the table)
-    const lungeFwd = stepIn * 0.48;
-    if (b.rightUpLeg) b.rightUpLeg.rotation.set(-kneeBendBase * 0.65 - lungeFwd + legSwing, 0.08, -0.17);
-    if (b.rightLeg) b.rightLeg.rotation.set(kneeBendBase * 1.15 + lungeFwd * 0.7 - Math.min(0, legSwing * 0.5), 0, 0);
-    if (b.rightFoot) b.rightFoot.rotation.set(-kneeBendBase * 0.45, 0, 0.12);
+    if (b.spine) b.spine.rotation.set(spineBendX * 0.48, spineTwistY * 0.40, this.leanX * 0.30);
+    if (b.spine1) b.spine1.rotation.set(spineBendX * 0.46, spineTwistY * 0.36, 0);
+    if (b.spine2) b.spine2.rotation.set(spineBendX * 0.32, spineTwistY * 0.28, 0);
+    if (b.neck) b.neck.rotation.set(-spineBendX * 0.48, -spineTwistY * 0.34, 0);
+    if (b.head) b.head.rotation.set(-spineBendX * 0.36, -spineTwistY * 0.30, 0);
 
-    if (b.leftUpLeg) b.leftUpLeg.rotation.set(-kneeBendBase * 0.65 + lungeFwd * 0.55 - legSwing, -0.08, 0.17);
-    if (b.leftLeg) b.leftLeg.rotation.set(kneeBendBase * 1.15 - lungeFwd * 0.2 + Math.max(0, legSwing * 0.5), 0, 0);
-    if (b.leftFoot) b.leftFoot.rotation.set(-kneeBendBase * 0.45, 0, -0.12);
+    // Legs (wide athletic stance + forward lunge, soles staying level with floor)
+    if (b.rightUpLeg) b.rightUpLeg.rotation.set(rHipX, 0.08, rHipZ);
+    if (b.rightLeg) b.rightLeg.rotation.set(rKneeX, 0, 0);
+    if (b.rightFoot) b.rightFoot.rotation.set(-(rHipX + rKneeX) * 0.85, 0, -rHipZ * 0.75);
+
+    if (b.leftUpLeg) b.leftUpLeg.rotation.set(lHipX, -0.08, lHipZ);
+    if (b.leftLeg) b.leftLeg.rotation.set(lKneeX, 0, 0);
+    if (b.leftFoot) b.leftFoot.rotation.set(-(lHipX + lKneeX) * 0.85, 0, -lHipZ * 0.75);
+
+    // Subtle organic clavicle/shoulder girdle motion
+    if (b.rightShoulder) b.rightShoulder.rotation.set(0, clamp(rArmY * 0.14, -0.14, 0.18), clamp((0.88 - rArmZ) * 0.08, -0.1, 0.14));
+    if (b.leftShoulder) b.leftShoulder.rotation.set(0, clamp(lArmY * 0.12, -0.14, 0.14), clamp((-0.95 - lArmZ) * 0.08, -0.14, 0.1));
 
     // Arms & paddle wrist
     if (b.rightArm) b.rightArm.rotation.set(rArmX, rArmY, rArmZ);
@@ -643,16 +537,15 @@ export class PlayerRig {
 
     if (kind === 'SERVE') {
       if (serveHand === 'BH') {
-        // Compact backhand flick serve across chest
         const isRev = serveSidespin === 'REV';
         return {
           blend,
           spineY: lerp(0.28, -0.22, s),
           spineX: 0.28,
           rArmZ: lerp(0.84, 0.56, s),
-          rArmY: lerp(1.22, 0.14, s),
+          rArmY: lerp(1.18, 0.14, s),
           rArmX: isRev ? 0.25 : -0.24,
-          rForeY: lerp(1.58, 0.46, s),
+          rForeY: lerp(1.52, 0.46, s),
           rForeZ: isRev ? -0.28 : 0.25,
           rHandX: 0.12,
           rHandY: lerp(isRev ? -0.35 : 0.35, isRev ? 0.45 : -0.45, s),
@@ -661,7 +554,6 @@ export class PlayerRig {
           lArmY: -0.45,
         };
       }
-      // Forehand pendulum (PRO) vs reverse pendulum (REV) serve
       const isRev = serveSidespin === 'REV';
       return {
         blend,
@@ -681,7 +573,6 @@ export class PlayerRig {
     }
 
     if (kind === 'DROP') {
-      // Soft over-the-table touch (擺短): extended arm reaching forward, subtle cushioned wrist drop
       return {
         blend,
         spineY: forehand ? lerp(-0.22, 0.14, s) : lerp(0.22, -0.12, s),
@@ -700,7 +591,6 @@ export class PlayerRig {
     }
 
     if (kind === 'PUSH') {
-      // Fast deep backspin push (劈長): extended reach driving forward & down
       return {
         blend,
         spineY: forehand ? lerp(-0.34, 0.28, s) : lerp(0.32, -0.24, s),
@@ -719,7 +609,6 @@ export class PlayerRig {
     }
 
     if (kind === 'FLICK') {
-      // Explosive over-the-table flick / banana chiquita (挑打 / 擰拉)
       return forehand
         ? {
             blend,
@@ -754,27 +643,24 @@ export class PlayerRig {
     }
 
     if (kind === 'SMASH') {
-      // High explosive smash: arm raised high, snapping down & across with full torso rotation
       return {
         blend,
-        spineY: lerp(-0.68, 0.72, (p + 1) * 0.5),
-        spineX: lerp(0.05, 0.36, (p + 1) * 0.5),
-        rArmZ: lerp(-0.48, 0.85, (p + 1) * 0.5),
-        rArmY: lerp(-0.45, 1.15, (p + 1) * 0.5),
-        rArmX: lerp(-0.2, 0.5, (p + 1) * 0.5),
-        rForeY: lerp(0.75, 1.45, (p + 1) * 0.5),
-        rForeZ: lerp(-0.3, 0.18, (p + 1) * 0.5),
-        rHandX: lerp(-0.25, 0.45, (p + 1) * 0.5),
+        spineY: lerp(-0.68, 0.72, s),
+        spineX: lerp(0.05, 0.36, s),
+        rArmZ: lerp(-0.48, 0.85, s),
+        rArmY: lerp(-0.45, 1.15, s),
+        rArmX: lerp(-0.2, 0.5, s),
+        rForeY: lerp(0.75, 1.45, s),
+        rForeZ: lerp(-0.3, 0.18, s),
+        rHandX: lerp(-0.25, 0.45, s),
         rHandY: 0.2,
         rHandZ: 0.15,
         lArmZ: -0.75,
-        lArmY: lerp(-0.85, -0.2, (p + 1) * 0.5),
+        lArmY: lerp(-0.85, -0.2, s),
       };
     }
 
     if (kind === 'TOPSPIN') {
-      // Low-to-high topspin loop: brush upward aggressively with torso whip
-      const s = (p + 1) * 0.5;
       return forehand
         ? {
             blend,
@@ -798,7 +684,7 @@ export class PlayerRig {
             rArmZ: lerp(1.05, 0.22, s),
             rArmY: lerp(1.15, 0.12, s),
             rArmX: -0.25,
-            rForeY: lerp(1.55, 0.45, s),
+            rForeY: lerp(1.52, 0.45, s),
             rForeZ: lerp(0.15, -0.35, s),
             rHandX: 0.3,
             rHandY: -0.2,
@@ -809,8 +695,6 @@ export class PlayerRig {
     }
 
     if (kind === 'CHOP') {
-      // High-to-low defensive backspin chop with open paddle face
-      const s = (p + 1) * 0.5;
       return forehand
         ? {
             blend,
@@ -880,6 +764,7 @@ export class PlayerRig {
   }
 
   dispose(): void {
-    this.kitMaterials.forEach((m) => m.dispose());
+    this.clearModelRoot();
+    this.customMaterials.forEach((m) => m.dispose());
   }
 }

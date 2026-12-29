@@ -4,7 +4,7 @@ A semi-realistic 3D TV-broadcast-style table tennis web game built with **TypeSc
 
 ## Features
 - **TAIPEI ARENA Broadcast Staging**: Dark grand slam arena with terraced spectator stands, overhead spotlight truss + volumetric cones, animated glowing perimeter LED sponsor boards (`TAIPEI ARENA`, `WTT GRAND SMASH`, `PRO SPIN`, `TAIWAN OPEN`), tournament teal court mat, ITTF-proportioned 2.74m × 1.525m × 0.76m table, fine-mesh 15.25cm net, and side umpire desk with live flipboard.
-- **Rigged 3D Humanoid Athletes**: Bundled MIT-licensed `Xbot.glb` (`public/models/Xbot.glb`) with distinct team kits (`C. Lin 🇹🇼` vs `K. Sato 🇯🇵`, `L. Chen 🇨🇳`, `T. Lindholm 🇸🇪`), 3D shakehand paddle attached to the right-hand bone, and procedural athletic skeletal animations (ready bounce, lateral footwork lean, forehand/backhand drive, chop, topspin loop, smash, serve toss, celebration).
+- **Rigged 3D Human Athletes**: Smooth `THREE.SkinnedMesh` human table tennis athletes with realistic proportions, sculpted faces & hairstyles, matte national team jerseys with readable back nameplates (`C. Lin 🇹🇼 LIN/TPE` vs `K. Sato 🇯🇵 SATO/JPN`, `L. Chen 🇨🇳 CHEN/CHN`, `T. Lindholm 🇸🇪 LINDHOLM/SWE`), athletic shorts, ribbed socks, indoor court sneakers, natural shakehand paddle grip, and procedural skeletal animations (ready bounce, lateral footwork lean, FH/BH serve stances, over-the-table step-in lunges, drive, chop, topspin loop, smash, celebration).
 - **3 Broadcast Cameras (`C` or top-right `CAM` button)**: `BROADCAST`, `WTT SIDE`, and `OVER SHOULDER`.
 - **60Hz Fixed-Timestep 3D Physics**: Gravity, quadratic drag, Magnus spin curve, spin-coupled table bounce restitution/friction, net cord & mesh collisions, projected contact shadow, color-coded glowing trajectory ribbon trails, and bounce/impact VFX.
 - **ITTF Match Rules & AI**: Quick 5-point game or Best-of-3 to 11 points (serve alternates every 2 points; Deuce alternates every 1 point, win by 2) across 3 AI difficulties (`新手 Rookie`, `進階 Pro`, `職業 World Class`).
@@ -29,17 +29,15 @@ npm test          # Vitest unit tests (rules & physics)
 npm run build     # Production build
 ```
 
-## Bundled 3D Model License & Mixamo Drop-In Replacement
-- **Bundled Asset**: `public/models/Xbot.glb`
-- **Source**: Three.js official repository (`examples/models/gltf/Xbot.glb`)
-- **License**: MIT License (Three.js / Mixamo sample humanoid rig)
+## 3D Athlete Rig & Optional Mixamo Drop-In Override
+- **Default Built-In Athletes**: Procedurally sculpted `THREE.SkinnedMesh` human athletes in `src/scene/HumanAthleteMesh.ts` & `src/scene/PlayerRig.ts` (zero external network fetches, zero robot assets).
 - **Replacing with a Custom Mixamo `.glb`**:
   1. Export any humanoid character in Mixamo T-pose as `.glb` into `public/models/` (standard `mixamorig:*` or unprefixed Mixamo bone names are both auto-mapped in `src/scene/PlayerRig.ts`).
-  2. Update `DEFAULT_PLAYER_MODEL` in `src/scene/PlayerRig.ts`:
+  2. Set `customModelUrl` in `DEFAULT_PLAYER_MODEL` in `src/scene/PlayerRig.ts`:
      ```ts
      export const DEFAULT_PLAYER_MODEL: PlayerModelConfig = {
-       url: './models/your-athlete.glb',
+       customModelUrl: './models/your-athlete.glb',
        scale: 1.0, // optional scale override if not ~1.8m tall
      };
      ```
-  3. Zero external runtime network requests are used; all assets load locally from `public/`.
+  3. Zero external runtime network requests are used; all assets load locally.

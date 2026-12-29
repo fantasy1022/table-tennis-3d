@@ -57,7 +57,7 @@ class TableTennisApp {
     this.ballFX = new BallFX();
     this.scene.add(this.ballFX.group);
 
-    // 5. Rigged 3D Athletes (backed by locally bundled MIT-licensed public/models/Xbot.glb)
+    // 5. Rigged 3D Human Athletes (smooth SkinnedMesh national team athletes + optional Mixamo GLB hook)
     this.nearRig = new PlayerRig('near', PLAYER_PROFILE);
     this.farRig = new PlayerRig('far', OPPONENTS[0]);
     this.scene.add(this.nearRig.group, this.farRig.group);
@@ -123,6 +123,9 @@ class TableTennisApp {
         ballSpin: { ...this.match.physics.ball.spin },
         nearGLB: this.nearRig.loadedGLB,
         farGLB: this.farRig.loadedGLB,
+        nearRigReady: this.nearRig.ready,
+        farRigReady: this.farRig.ready,
+        athleteModel: this.nearRig.modelKind,
         score: { points: this.match.score.points, games: this.match.score.games },
       }),
       setCameraMode: (m: CameraMode) => {

@@ -119,7 +119,7 @@ export const PLAYER_PROFILE: OpponentProfile = {
 };
 
 export const OPPONENTS: OpponentProfile[] = [
-  { id: 'SATO', name: 'K. Sato', country: 'JPN', flag: '🇯🇵', kit: [0xf8fafc, 0x111827, 0xe11d48] },
+  { id: 'SATO', name: 'K. Sato', country: 'JPN', flag: '🇯🇵', kit: [0x141b2d, 0x0b0f1a, 0xe11d48] },
   { id: 'CHEN', name: 'L. Chen', country: 'CHN', flag: '🇨🇳', kit: [0xdc2626, 0x7f1d1d, 0xfacc15] },
   { id: 'LINDHOLM', name: 'T. Lindholm', country: 'SWE', flag: '🇸🇪', kit: [0xfacc15, 0x1e3a8a, 0x2563eb] },
 ];
