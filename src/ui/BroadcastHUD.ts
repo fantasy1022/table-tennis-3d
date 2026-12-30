@@ -80,6 +80,8 @@ export class BroadcastHUD {
   // Top-center banners & telegraphs
   private rallyBadge: HTMLElement;
   private spinBadge: HTMLElement;
+  private spinLabelEl: HTMLElement;
+  private spinRpmEl: HTMLElement;
   private shortCueEl: HTMLElement;
   private bannerEl: HTMLElement;
   private bannerTitle: HTMLElement;
@@ -137,6 +139,8 @@ export class BroadcastHUD {
 
     this.rallyBadge = this.q('.tt-rally-pill');
     this.spinBadge = this.q('.tt-spin-badge');
+    this.spinLabelEl = this.q('[data-spin-label]');
+    this.spinRpmEl = this.q('[data-spin-rpm]');
     this.shortCueEl = this.q('.tt-short-cue');
     this.bannerEl = this.q('.tt-banner');
     this.bannerTitle = this.q('.tt-banner-title');
@@ -236,7 +240,11 @@ export class BroadcastHUD {
           <div class="tt-arena-tag">TAIPEI ARENA • LIVE</div>
           <div class="tt-telegraph-row">
             <div class="tt-rally-pill hidden">RALLY • 0 SHOTS</div>
-            <div class="tt-spin-badge hidden">↺ 順側下</div>
+            <div class="tt-spin-badge hidden">
+              <span class="tt-spin-label" data-spin-label>↺ 順側下</span>
+              <span class="tt-spin-sep">•</span>
+              <span class="tt-spin-rpm"><strong data-spin-rpm>0</strong><small>RPM</small></span>
+            </div>
             <div class="tt-short-cue hidden">SHORT • 進台 W/↑</div>
           </div>
           <div class="tt-banner hidden">
@@ -359,7 +367,7 @@ export class BroadcastHUD {
               <span class="tt-toggle-track"><span class="tt-toggle-knob"></span></span>
               <span class="tt-toggle-text">
                 <strong>職業難度隱藏旋轉文字提示</strong>
-                <small>WORLD CLASS 僅以弧線與尾跡判讀旋轉</small>
+                <small>WORLD CLASS 隱藏方向與 RPM 讀數，純以球體自轉與弧線判讀</small>
               </span>
             </label>
 
@@ -387,7 +395,7 @@ export class BroadcastHUD {
             <span class="tt-toggle-track"><span class="tt-toggle-knob"></span></span>
             <span class="tt-toggle-text">
               <strong>職業難度隱藏旋轉文字提示</strong>
-              <small>WORLD CLASS 隱藏旋轉文字標籤</small>
+              <small>WORLD CLASS 隱藏旋轉標籤與 RPM 讀數</small>
             </span>
           </label>
           <div class="tt-modal-actions">
@@ -626,10 +634,11 @@ export class BroadcastHUD {
       this.rallyBadge.classList.add('hidden');
     }
 
-    // Incoming spin telegraph badge
-    const spinTel = mc.incomingSpinTelegraph;
+    // WTT broadcast real-time spin telemetry badge (direction + RPM >= 400; respects WORLD hide toggle)
+    const spinTel = mc.broadcastSpinTelemetry;
     if (spinTel) {
-      this.spinBadge.textContent = spinTel.label;
+      this.spinLabelEl.textContent = spinTel.label;
+      this.spinRpmEl.textContent = spinTel.rpm.toLocaleString('en-US');
       this.spinBadge.className = `tt-spin-badge spin-${spinTel.kind}`;
     } else {
       this.spinBadge.classList.add('hidden');

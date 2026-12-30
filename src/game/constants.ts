@@ -34,10 +34,16 @@ export const PHYS = {
   dragK: 0.11,
   /** Magnus constant: a = kM (omega x v). */
   magnusK: 0.0042,
+  /** Extra lateral sidespin (spin.y) Magnus multiplier for unmistakable 3D sideways curve. */
+  sideMagnusMult: 1.45,
   /** Exponential spin decay per second in flight. */
   spinDecay: 0.25,
   tableRestitution: 0.88,
   tableFriction: 0.2,
+  /** Lateral bounce kick coefficient from sidespin (spin.y) in m/s per rad/s. */
+  sideBounceKickK: 0.008,
+  /** Maximum single-bounce lateral sidespin kick (m/s). */
+  sideBounceKickMax: 2.35,
   floorRestitution: 0.55,
   /** Fixed simulation tick. */
   tickHz: 60,

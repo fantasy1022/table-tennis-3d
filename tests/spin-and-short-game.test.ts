@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TABLE } from '../src/game/constants';
 import { AIController, DIFFICULTIES } from '../src/game/AIController';
 import { MatchController, MatchEvent, HOME_Z, STEP_IN_Z } from '../src/game/MatchController';
-import { BallState, PhysicsEvent, applyTableBounce, onTable, simulate } from '../src/game/PhysicsEngine';
+import { BallState, PhysicsEvent, applyTableBounce, computeSpinRpm, onTable, simulate } from '../src/game/PhysicsEngine';
 import {
   ServeHand,
   ServeLength,
@@ -27,29 +27,82 @@ const ball = (pos: [number, number, number], vel: [number, number, number], spin
 const bounces = (evs: PhysicsEvent[]) => evs.filter((e) => e.type === 'bounce');
 
 describe('3D Sidespin Physics (Magnus curve & bounce sideways kick)', () => {
-  it('PRO and REV sidespin curve in opposite horizontal directions in flight', () => {
+  it('PRO and REV sidespin curve strongly in opposite horizontal directions in flight', () => {
     const flat = simulate(ball([0, 1.5, 1.5], [0, 0.8, -6.5], [0, 0, 0]), 0.45).final.pos.x;
     const pro = simulate(ball([0, 1.5, 1.5], [0, 0.8, -6.5], [0, 160, 0]), 0.45).final.pos.x;
     const rev = simulate(ball([0, 1.5, 1.5], [0, 0.8, -6.5], [0, -160, 0]), 0.45).final.pos.x;
 
-    // PRO (+y spin moving -z) curves left (-x); REV (-y spin moving -z) curves right (+x)
-    expect(pro).toBeLessThan(flat - 0.12);
-    expect(rev).toBeGreaterThan(flat + 0.12);
+    // Boosted lateral Magnus (~1.45x): unmistakable bend left (-x) for PRO and right (+x) for REV
+    expect(pro).toBeLessThan(flat - 0.42);
+    expect(rev).toBeGreaterThan(flat + 0.42);
+    expect(rev - pro).toBeGreaterThan(0.85);
     expect(Math.abs(pro + rev)).toBeLessThan(0.02);
   });
 
-  it('PRO and REV sidespin kick in opposite sideways directions on table bounce', () => {
+  it('PRO and REV sidespin kick strongly in opposite sideways directions on table bounce and emit kick telemetry', () => {
     const flat = ball([0, TABLE.height + 0.02, -0.5], [0, -3.2, -5.0], [0, 0, 0]);
     const pro = ball([0, TABLE.height + 0.02, -0.5], [0, -3.2, -5.0], [0, 160, 0]);
     const rev = ball([0, TABLE.height + 0.02, -0.5], [0, -3.2, -5.0], [0, -160, 0]);
 
-    applyTableBounce(flat);
-    applyTableBounce(pro);
-    applyTableBounce(rev);
+    const flatKick = applyTableBounce(flat);
+    const proKick = applyTableBounce(pro);
+    const revKick = applyTableBounce(rev);
 
-    expect(pro.vel.x).toBeLessThan(flat.vel.x - 0.4);
-    expect(rev.vel.x).toBeGreaterThan(flat.vel.x + 0.4);
+    expect(flatKick).toBeNull();
+    expect(proKick).toBeTruthy();
+    expect(revKick).toBeTruthy();
+    expect(proKick!.x).toBeLessThan(-0.8);
+    expect(revKick!.x).toBeGreaterThan(0.8);
+    expect(proKick!.mag).toBeGreaterThan(1.0);
+
+    // Boosted lateral bounce kick (~1.45x): > 1.0 m/s sideways kick per bounce, > 2.0 m/s PRO-vs-REV separation
+    expect(pro.vel.x).toBeLessThan(flat.vel.x - 1.0);
+    expect(rev.vel.x).toBeGreaterThan(flat.vel.x + 1.0);
+    expect(rev.vel.x - pro.vel.x).toBeGreaterThan(2.0);
     expect(pro.vel.x).toBeCloseTo(-rev.vel.x, 4);
+  });
+
+  it('computeSpinRpm calculates accurate physical RPM and scales monotonically across shot spin rates', () => {
+    expect(computeSpinRpm(v3(0, 0, 0))).toBe(0);
+    expect(computeSpinRpm(v3(0, 2 * Math.PI, 0))).toBe(60);
+    expect(computeSpinRpm(v3(0, 100 * Math.PI, 0))).toBe(3000);
+    expect(computeSpinRpm(v3(30, 40, 0))).toBe(Math.round((50 * 60) / (2 * Math.PI)));
+
+    const contact = v3(0, 1.0, 1.6);
+    const mk = (shot: 'LOB' | 'HIT' | 'CHOP' | 'TOPSPIN') =>
+      computeReturn({
+        hitter: 'near',
+        contact,
+        shot,
+        aim: { x: 0, depth: 0 },
+        timing: 'PERFECT',
+        errorScale: 0,
+        rng: makeRng(19),
+      });
+
+    const lobRpm = computeSpinRpm(mk('LOB').spin);
+    const hitRpm = computeSpinRpm(mk('HIT').spin);
+    const chopRpm = computeSpinRpm(mk('CHOP').spin);
+    const topRpm = computeSpinRpm(mk('TOPSPIN').spin);
+    const proServe = computeServe('near', 'CHOP', serveContact('near', defaultServeX('near', 'FH')), 0, makeRng(19), 0, {
+      hand: 'FH',
+      sidespin: 'PRO',
+      length: 'SHORT',
+    });
+    const proServeRpm = computeSpinRpm(proServe.spin);
+
+    expect(lobRpm).toBeLessThan(400);
+    expect(hitRpm).toBeGreaterThan(lobRpm);
+    expect(chopRpm).toBeGreaterThan(hitRpm);
+    expect(topRpm).toBeGreaterThan(chopRpm);
+    expect(proServeRpm).toBeGreaterThan(topRpm);
+
+    // Below 400 RPM is suppressed from broadcast spin telemetry; >= 400 RPM reports real RPM
+    expect(describeIncomingSpin(v3(0, 0, -5), v3(20, 0, 0))).toBeNull();
+    const tel = describeIncomingSpin(proServe.vel, proServe.spin);
+    expect(tel).toBeTruthy();
+    expect(tel!.rpm).toBe(proServeRpm);
+    expect(tel!.rpm).toBeGreaterThanOrEqual(1800);
   });
 });
 
@@ -379,14 +432,33 @@ describe('Active Step-In Footwork, Misread Penalties & World Spin Hint Toggle', 
     expect(hit?.type === 'hit' && hit.penalty).toBe('JAMMED');
   });
 
-  it('WORLD difficulty hides text spin telegraph by default and shows it when toggle is disabled', () => {
+  it('WORLD difficulty hides text spin telegraph & RPM telemetry by default and shows them when toggle is disabled', () => {
     const mc = new MatchController({ format: 'QUICK5', difficulty: 'WORLD', opponentId: 'CHEN', seed: 15 });
     setupFarServe(mc, 'SHORT', 'PRO');
     expect(mc.hideWorldSpinHint).toBe(true);
     expect(mc.incomingSpinTelegraph).toBeNull();
+    expect(mc.broadcastSpinTelemetry).toBeNull();
 
     mc.hideWorldSpinHint = false;
     expect(mc.incomingSpinTelegraph?.label).toBe('↺ 順側下');
+    expect(mc.broadcastSpinTelemetry?.label).toBe('↺ 順側下');
+    expect(mc.broadcastSpinTelemetry!.rpm).toBeGreaterThanOrEqual(1800);
+  });
+
+  it('broadcastSpinTelemetry displays live RPM when human player serves a heavy sidespin serve', () => {
+    const mc = new MatchController({ format: 'QUICK5', difficulty: 'PRO', opponentId: 'SATO', seed: 21 });
+    mc.start();
+    mc.setServeHand('FH');
+    mc.setServeSidespin('REV');
+    mc.setServeLength('LONG');
+    mc.pressShot('TOPSPIN');
+    for (let i = 0; i < 60 && mc.phase !== 'rally'; i++) mc.update(1 / 60);
+    expect(mc.phase).toBe('rally');
+    const tel = mc.broadcastSpinTelemetry;
+    expect(tel).toBeTruthy();
+    expect(tel!.label).toBe('↻ 逆側上');
+    expect(tel!.kind).toBe('rev');
+    expect(tel!.rpm).toBeGreaterThanOrEqual(1800);
   });
 });
 

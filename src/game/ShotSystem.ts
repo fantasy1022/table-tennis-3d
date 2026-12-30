@@ -1,6 +1,8 @@
 import { BALL, NET, TABLE, Side, other, sideSign } from './constants';
-import { BallState, onTable, simulate } from './PhysicsEngine';
+import { BallState, computeSpinRpm, onTable, simulate } from './PhysicsEngine';
 import { V3, v3, clamp, gauss } from './math';
+
+export { computeSpinRpm };
 
 /** Player-facing 4 physical shot buttons. */
 export type ShotType = 'HIT' | 'CHOP' | 'TOPSPIN' | 'SMASH';
@@ -100,10 +102,17 @@ export function extractSpinComponents(vel: V3, spin: V3): { topspin: number; sid
 export interface SpinTelegraph {
   label: string;
   kind: 'pro' | 'rev' | 'back' | 'top';
+  /** Real physical spin rate in revolutions per minute (RPM). */
+  rpm: number;
 }
 
-/** Human-readable spin telegraph badge for incoming spinny balls. */
+/** Minimum spin rate (RPM) required to display WTT broadcast spin telemetry. */
+export const MIN_BROADCAST_SPIN_RPM = 400;
+
+/** Human-readable spin telegraph badge + live RPM for spinny balls (rpm >= 400). */
 export function describeIncomingSpin(vel: V3, spin: V3): SpinTelegraph | null {
+  const rpm = computeSpinRpm(spin);
+  if (rpm < MIN_BROADCAST_SPIN_RPM) return null;
   const { topspin, sidespin } = extractSpinComponents(vel, spin);
   const absSide = Math.abs(sidespin);
   const absTop = Math.abs(topspin);
@@ -111,10 +120,16 @@ export function describeIncomingSpin(vel: V3, spin: V3): SpinTelegraph | null {
     const isPro = sidespin > 0;
     const prefix = isPro ? '↺ 順側' : '↻ 逆側';
     const vert = topspin < -45 ? '下' : topspin > 50 ? '上' : '旋';
-    return { label: `${prefix}${vert}`, kind: isPro ? 'pro' : 'rev' };
+    return { label: `${prefix}${vert}`, kind: isPro ? 'pro' : 'rev', rpm };
   }
-  if (topspin <= -75) return { label: '↓ 重下旋', kind: 'back' };
-  if (topspin >= 95 && absTop >= 95) return { label: '↑ 強上旋', kind: 'top' };
+  if (topspin <= -75) return { label: '↓ 重下旋', kind: 'back', rpm };
+  if (topspin >= 95 && absTop >= 95) return { label: '↑ 強上旋', kind: 'top', rpm };
+  if (absSide >= 25) {
+    const isPro = sidespin > 0;
+    return { label: isPro ? '↺ 順側旋' : '↻ 逆側旋', kind: isPro ? 'pro' : 'rev', rpm };
+  }
+  if (topspin <= -25) return { label: '↓ 下旋', kind: 'back', rpm };
+  if (topspin >= 25) return { label: '↑ 上旋', kind: 'top', rpm };
   return null;
 }
 
@@ -480,10 +495,10 @@ export function computeServe(
   if (opts.length === 'SHORT' && sideDir !== 0) {
     // Bounce 3 kicks toward -s * sideDir; pull slightly away from whichever sideline is threatened
     if (sideDir > 0) {
-      sideSafeOffset = s * 0.16;
+      sideSafeOffset = s * 0.2;
     } else {
       // REV from FH corner (contact.x * s < -0.25) needs target near center so bounce 1 doesn't clip left edge
-      sideSafeOffset = contact.x * s < -0.25 ? s * 0.08 : -s * 0.12;
+      sideSafeOffset = contact.x * s < -0.25 ? s * 0.08 : -s * 0.16;
     }
   }
   const targetX = clamp(clamp(aimX, -1, 1) * aimSpan + sideSafeOffset + gauss(rng) * 0.03 * errorScale, -0.5, 0.5);
@@ -513,7 +528,13 @@ export function computeServe(
   const oppOffsets = opts.length === 'SHORT' ? [0, -0.04, 0.04, -0.06] : [0, 0.04, -0.04];
   const txCandidates =
     opts.length === 'SHORT'
-      ? [targetX, clamp(targetX - s * sideDir * 0.18, -0.42, 0.42), clamp(targetX + s * sideDir * 0.22, -0.42, 0.42), 0]
+      ? [
+          targetX,
+          clamp(targetX - s * sideDir * 0.18, -0.44, 0.44),
+          clamp(targetX + s * sideDir * 0.24, -0.44, 0.44),
+          clamp(s * sideDir * 0.26, -0.44, 0.44),
+          0,
+        ]
       : [targetX];
 
   outerServe: for (const tx of txCandidates) {

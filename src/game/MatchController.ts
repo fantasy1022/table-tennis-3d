@@ -1,6 +1,6 @@
 import { BALL, TABLE, Side, other, sideSign } from './constants';
 import { V3, v3, clamp, lerp, makeRng, clone } from './math';
-import { PhysicsEngine, PhysicsEvent } from './PhysicsEngine';
+import { BounceKickInfo, PhysicsEngine, PhysicsEvent } from './PhysicsEngine';
 import { RallyReferee, RallyResult, PointReason } from './RallyReferee';
 import { MatchFormat, ScoreKeeper, PointOutcome } from './Scoring';
 import {
@@ -102,7 +102,7 @@ export type MatchEvent =
       penalty?: ReadPenalty;
       shortGame?: boolean;
     }
-  | { type: 'bounce'; side: Side; pos: V3; speed: number }
+  | { type: 'bounce'; side: Side; pos: V3; speed: number; kick?: BounceKickInfo | null }
   | { type: 'net'; cord: boolean; pos: V3 }
   | { type: 'floor'; pos: V3 }
   | { type: 'serve-ready'; server: Side; callout: Callout }
@@ -256,6 +256,16 @@ export class MatchController {
     if (this.difficulty.id === 'WORLD' && this.hideWorldSpinHint) return null;
     const p = this.plans.near;
     if (!p || this.referee.awaiting === 'far') return null;
+    return describeIncomingSpin(this.physics.ball.vel, this.physics.ball.spin);
+  }
+
+  /**
+   * WTT broadcast real-time spin telemetry for any ball in flight with notable spin (rpm >= 400),
+   * whether served or struck by either player. Respects the WORLD hide-text-hint setting.
+   */
+  get broadcastSpinTelemetry(): SpinTelegraph | null {
+    if (this.demo || this.phase !== 'rally' || !this.physics.active) return null;
+    if (this.difficulty.id === 'WORLD' && this.hideWorldSpinHint) return null;
     return describeIncomingSpin(this.physics.ball.vel, this.physics.ball.spin);
   }
 
@@ -687,7 +697,7 @@ export class MatchController {
 
   private handlePhysics(e: PhysicsEvent): void {
     this.lastActivity = this.now;
-    if (e.type === 'bounce') this.emit({ type: 'bounce', side: e.side, pos: e.pos, speed: e.speed });
+    if (e.type === 'bounce') this.emit({ type: 'bounce', side: e.side, pos: e.pos, speed: e.speed, kick: e.kick ?? null });
     if (e.type === 'net') this.emit({ type: 'net', cord: e.cord, pos: e.pos });
     if (e.type === 'floor' && this.phase === 'rally') this.emit({ type: 'floor', pos: e.pos });
     if (this.phase !== 'rally') return;

@@ -8,8 +8,19 @@ export interface BallState {
   spin: V3;
 }
 
+export interface BounceKickInfo {
+  /** Normalized world-space lateral kick direction X. */
+  x: number;
+  /** Normalized world-space lateral kick direction Z. */
+  z: number;
+  /** Pre-bounce sidespin (rad/s) around +y (+ = PRO, - = REV). */
+  spinY: number;
+  /** Kick speed impulse magnitude (m/s). */
+  mag: number;
+}
+
 export type PhysicsEvent =
-  | { type: 'bounce'; side: Side; pos: V3; speed: number; t: number }
+  | { type: 'bounce'; side: Side; pos: V3; speed: number; t: number; kick?: BounceKickInfo | null }
   | { type: 'net'; cord: boolean; pos: V3; t: number }
   | { type: 'floor'; pos: V3; t: number };
 
@@ -47,18 +58,24 @@ export const cloneBall = (b: BallState): BallState => ({
   spin: clone(b.spin),
 });
 
-/** Acceleration from gravity + quadratic drag + Magnus lift. */
+/** Compute real physical spin rate in revolutions per minute (RPM) from 3D angular velocity (rad/s). */
+export function computeSpinRpm(spin: V3): number {
+  return Math.round((Math.hypot(spin.x, spin.y, spin.z) * 60) / (2 * Math.PI));
+}
+
+/** Acceleration from gravity + quadratic drag + Magnus lift (with boosted lateral sidespin curve). */
 export function acceleration(vel: V3, spin: V3, out: V3 = v3()): V3 {
   const speed = Math.hypot(vel.x, vel.y, vel.z);
   const k = PHYS.dragK * speed;
   const m = PHYS.magnusK;
-  // omega x v
-  const cx = spin.y * vel.z - spin.z * vel.y;
-  const cy = spin.z * vel.x - spin.x * vel.z;
-  const cz = spin.x * vel.y - spin.y * vel.x;
-  out.x = -k * vel.x + m * cx;
-  out.y = -PHYS.gravity - k * vel.y + m * cy;
-  out.z = -k * vel.z + m * cz;
+  const ms = m * PHYS.sideMagnusMult;
+  // omega x v, amplifying horizontal sidespin (spin.y) Magnus curve while keeping topspin/backspin lift balanced
+  const axMagnus = ms * (spin.y * vel.z) - m * (spin.z * vel.y);
+  const ayMagnus = m * (spin.z * vel.x - spin.x * vel.z);
+  const azMagnus = m * (spin.x * vel.y) - ms * (spin.y * vel.x);
+  out.x = -k * vel.x + axMagnus;
+  out.y = -PHYS.gravity - k * vel.y + ayMagnus;
+  out.z = -k * vel.z + azMagnus;
   return out;
 }
 
@@ -68,7 +85,7 @@ export function acceleration(vel: V3, spin: V3, out: V3 = v3()): V3 {
  * Backspin => contact point slips forwards => friction brakes the ball.
  * Treats the ball as a thin hollow sphere (I = 2/3 m r^2).
  */
-export function applyTableBounce(b: BallState, restitution: number = PHYS.tableRestitution): void {
+export function applyTableBounce(b: BallState, restitution: number = PHYS.tableRestitution): BounceKickInfo | null {
   const vyIn = b.vel.y;
   b.vel.y = -vyIn * restitution;
   // slip velocity of contact point: v + omega x r_c, r_c = (0,-R,0)
@@ -94,16 +111,26 @@ export function applyTableBounce(b: BallState, restitution: number = PHYS.tableR
   // Table bounce sideways kick from sidespin (spin.y):
   // Couples tilted contact patch / corkscrew grip into horizontal lateral velocity.
   // PRO (spin.y > 0) traveling -z kicks -x (and +z kicks +x); REV (spin.y < 0) kicks opposite.
+  let kick: BounceKickInfo | null = null;
   if (Math.abs(b.spin.y) > 1e-3) {
     const hSpeed = Math.hypot(b.vel.x, b.vel.z);
     const latX = hSpeed > 0.1 ? b.vel.z / hSpeed : -1;
     const latZ = hSpeed > 0.1 ? -b.vel.x / hSpeed : 0;
     const normalFactor = 0.45 + 0.55 * Math.min(1, Math.abs(vyIn) / 3.5);
-    const sideKick = clamp(b.spin.y * 0.0055, -1.6, 1.6) * normalFactor;
+    const sideKick =
+      clamp(b.spin.y * PHYS.sideBounceKickK, -PHYS.sideBounceKickMax, PHYS.sideBounceKickMax) * normalFactor;
+    const preSpinY = b.spin.y;
     b.vel.x += latX * sideKick;
     b.vel.z += latZ * sideKick;
     b.spin.y *= 0.86;
+    const kx = latX * sideKick;
+    const kz = latZ * sideKick;
+    const mag = Math.hypot(kx, kz);
+    if (mag > 1e-4) {
+      kick = { x: kx / mag, z: kz / mag, spinY: preSpinY, mag };
+    }
   }
+  return kick;
 }
 
 /** True if (x,z) lies on the playing surface (edges count as in). */
@@ -170,8 +197,8 @@ export function subStep(b: BallState, t: number, events: PhysicsEvent[], opts: S
       b.pos.z = pz + (b.pos.z - pz) * f;
       b.pos.y = TABLE_TOP + R;
       const speed = Math.abs(b.vel.y);
-      applyTableBounce(b);
-      events.push({ type: 'bounce', side: sideOfZ(b.pos.z), pos: clone(b.pos), speed, t });
+      const kick = applyTableBounce(b);
+      events.push({ type: 'bounce', side: sideOfZ(b.pos.z), pos: clone(b.pos), speed, t, kick });
     }
   }
 

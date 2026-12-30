@@ -9,7 +9,16 @@ import { BallFX } from './scene/BallFX';
 import { CameraDirector, CameraMode } from './scene/CameraDirector';
 import { SoundEngine } from './audio/SoundEngine';
 import { BroadcastHUD, LobbySelection } from './ui/BroadcastHUD';
-import { ServeHand, ServeLength, ServeSidespin, ShotType, computeServe, defaultServeX, serveContact } from './game/ShotSystem';
+import {
+  ServeHand,
+  ServeLength,
+  ServeSidespin,
+  ShotType,
+  computeServe,
+  computeSpinRpm,
+  defaultServeX,
+  serveContact,
+} from './game/ShotSystem';
 import { makeRng } from './game/math';
 
 class TableTennisApp {
@@ -117,6 +126,8 @@ class TableTennisApp {
         serveOptions: { ...this.match.serveOptions },
         shortGameMode: this.match.shortGameMode,
         incomingSpin: this.match.incomingSpinTelegraph,
+        broadcastSpin: this.match.broadcastSpinTelemetry,
+        ballSpinRpm: computeSpinRpm(this.match.physics.ball.spin),
         nearZ: this.match.athletes.near.z,
         nearStepIn: this.match.athletes.near.stepIn,
         ballPos: { ...this.match.physics.ball.pos },
@@ -331,7 +342,7 @@ class TableTennisApp {
           break;
 
         case 'bounce':
-          this.ballFX.spawnBounceRing(ev.pos, this.match.ballShot === 'SMASH');
+          this.ballFX.spawnBounceRing(ev.pos, this.match.ballShot === 'SMASH', ev.kick);
           if (!this.inLobby) this.sound.playTableBounce(ev.speed);
           break;
 

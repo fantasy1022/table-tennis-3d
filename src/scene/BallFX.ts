@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { TABLE } from '../game/constants';
 import { V3, clamp } from '../game/math';
-import { InternalShot } from '../game/ShotSystem';
+import { InternalShot, extractSpinComponents } from '../game/ShotSystem';
 import { MatchController } from '../game/MatchController';
-import { onTable } from '../game/PhysicsEngine';
+import { BounceKickInfo, onTable } from '../game/PhysicsEngine';
 
 interface TrailSample {
   pos: THREE.Vector3;
   age: number;
+  r: number;
+  g: number;
+  b: number;
 }
 
 interface RingFX {
@@ -16,6 +19,22 @@ interface RingFX {
   age: number;
   life: number;
   maxScale: number;
+}
+
+interface KickFX {
+  group: THREE.Group;
+  skidMesh: THREE.Mesh;
+  skidMat: THREE.MeshBasicMaterial;
+  arcMesh: THREE.Mesh;
+  arrowMesh: THREE.Mesh;
+  arcMat: THREE.MeshBasicMaterial;
+  originX: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  slideDist: number;
+  age: number;
+  life: number;
 }
 
 interface BurstFX {
@@ -27,21 +46,31 @@ interface BurstFX {
 }
 
 const SHOT_COLORS: Record<InternalShot, number> = {
-  HIT: 0x67e8f9, // cyan/white
+  HIT: 0x67e8f9, // crisp cyan-white
   CHOP: 0x38bdf8, // ice blue
-  TOPSPIN: 0xf472b6, // magenta/amber pop
+  TOPSPIN: 0xf472b6, // vivid magenta
   SMASH: 0xfbbf24, // blazing gold
   DROP: 0x2dd4bf, // soft short-game teal
-  PUSH: 0x38bdf8, // crisp backspin blue
+  PUSH: 0x38bdf8, // crisp backspin ice blue
   FLICK: 0xf472b6, // electric flick magenta
   LOB: 0xe2e8f0, // soft silver-white
 };
 
-const MAX_TRAIL = 32;
+const SPIN_COLORS = {
+  pro: 0x2dd4bf, // cyan-teal (PRO 順側旋)
+  rev: 0xff8438, // amber-coral (REV 逆側旋)
+  top: 0xf472b6, // vivid magenta (TOPSPIN)
+  chop: 0x38bdf8, // ice blue (CHOP / backspin)
+  smash: 0xfbbf24, // blazing gold (SMASH)
+} as const;
+
+const MAX_TRAIL = 44;
 
 /**
- * Renders the 40mm broadcast-scaled table tennis ball, crisp projected contact shadow,
- * spin-color-coded glowing trajectory ribbon trail, bounce/impact rings, particle sparks,
+ * Renders the 40mm broadcast-scaled table tennis ball with high-contrast ITTF 3-star & dual-color
+ * seam markings, true 3D quaternion angular-velocity integration (with Nyquist anti-aliasing cap),
+ * projected contact shadow, spin-color-coded glowing curved trajectory ribbon trail,
+ * directional sidespin bounce kick arc / skid ring, impact rings, particle sparks,
  * short/long table landing ring telegraph, and 3D curved serve spin-arrow indicator.
  */
 export class BallFX {
@@ -65,6 +94,11 @@ export class BallFX {
   private serveSpinMat: THREE.MeshBasicMaterial;
   private spinPhase = 0;
 
+  // Reusable math objects for zero-GC quaternion spin integration
+  private tmpAxis = new THREE.Vector3();
+  private tmpDeltaQuat = new THREE.Quaternion();
+  private tossAxis = new THREE.Vector3(0.66, 0.36, 0.66).normalize();
+
   // Dynamic glowing ribbon trail
   private trailSamples: TrailSample[] = [];
   private trailGeo: THREE.BufferGeometry;
@@ -75,37 +109,29 @@ export class BallFX {
   private currentColor = new THREE.Color(0x67e8f9);
 
   private rings: RingFX[] = [];
+  private kicks: KickFX[] = [];
   private bursts: BurstFX[] = [];
   private lastBallPos = new THREE.Vector3();
 
   constructor() {
     const r = MatchController.ballVisualRadius;
 
-    // Textured 40mm ITTF ball with subtle seam/logo mark so spin reads visually
-    const bc = document.createElement('canvas');
-    bc.width = 256;
-    bc.height = 128;
-    const bctx = bc.getContext('2d')!;
-    bctx.fillStyle = '#fffef9';
-    bctx.fillRect(0, 0, 256, 128);
-    bctx.fillStyle = '#f97316';
-    bctx.font = '900 22px system-ui, sans-serif';
-    bctx.textAlign = 'center';
-    bctx.fillText('★★★', 128, 70);
-    const ballTex = new THREE.CanvasTexture(bc);
-    ballTex.colorSpace = THREE.SRGBColorSpace;
-
-    const ballGeo = new THREE.SphereGeometry(r, 20, 16);
+    // Crisp high-contrast procedural tournament ball texture (ITTF 3-star + dual-color seam arcs)
+    const ballTex = this.createBallTexture();
+    const ballGeo = new THREE.SphereGeometry(r, 28, 20);
     const ballMat = new THREE.MeshStandardMaterial({
       map: ballTex,
+      emissiveMap: ballTex,
       color: 0xffffff,
-      emissive: 0xfff7ed,
-      emissiveIntensity: 0.24,
-      roughness: 0.22,
-      metalness: 0.04,
+      emissive: 0xfff8ee,
+      emissiveIntensity: 0.18,
+      roughness: 0.38,
+      metalness: 0.02,
     });
     this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
     this.ballMesh.castShadow = true;
+    // Slight initial tilt so both the ITTF stamp and equatorial dual-color band read immediately
+    this.ballMesh.quaternion.setFromEuler(new THREE.Euler(0.32, 0.45, -0.18));
     this.group.add(this.ballMesh);
 
     // Crisp radial contact shadow projected directly below the ball onto table or floor
@@ -167,7 +193,7 @@ export class BallFX {
 
     // 3D curved glowing spin-arrow orbiting the held ball during serve
     this.serveSpinMat = new THREE.MeshBasicMaterial({
-      color: 0x2dd4bf,
+      color: SPIN_COLORS.pro,
       transparent: true,
       opacity: 0.94,
       blending: THREE.AdditiveBlending,
@@ -181,7 +207,6 @@ export class BallFX {
 
     const arrowGeo = new THREE.ConeGeometry(0.028, 0.065, 14);
     this.serveSpinArrow = new THREE.Mesh(arrowGeo, this.serveSpinMat);
-    // Position arrowhead at the leading tip of the arc
     this.serveSpinArrow.position.set(
       Math.cos(arcAngle) * arcRadius,
       0,
@@ -215,7 +240,7 @@ export class BallFX {
     this.trailMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -225,30 +250,224 @@ export class BallFX {
     this.group.add(this.trailMesh);
   }
 
+  /**
+   * Procedural 512x256 equirectangular tournament ball texture:
+   * - Authentic matte warm-white ABS 40+ base
+   * - Crisp ITTF-style 3-star emblem stamps on opposite hemispheres
+   * - High-contrast dual-color equatorial spin arcs (vibrant orange vs deep navy)
+   *   plus subtle mid-latitude meridian ticks so both topspin/backspin and sidespin
+   *   rotation axes read cleanly from BROADCAST, WTT_SIDE, and OVER_SHOULDER cameras.
+   */
+  private createBallTexture(): THREE.CanvasTexture {
+    const w = 512;
+    const h = 256;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+
+    // Subtle matte tournament warm-white base
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0, '#ede8dd');
+    baseGrad.addColorStop(0.22, '#faf7f0');
+    baseGrad.addColorStop(0.5, '#fffef9');
+    baseGrad.addColorStop(0.78, '#faf7f0');
+    baseGrad.addColorStop(1, '#ede8dd');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle authentic molded equatorial seam hairline
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    // Helper for crisp pill-ended equatorial arc segments
+    const drawSeamArc = (x0: number, x1: number, yCenter: number, thickness: number, fill: string, edge: string) => {
+      const r = thickness / 2;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.roundRect(x0, yCenter - r, x1 - x0, thickness, r);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    };
+
+    // Hemisphere A (x = 18..238): Vibrant tournament orange equatorial spin arc + directional ticks
+    drawSeamArc(18, 238, h / 2, 24, '#f97316', '#c2410c');
+    // Clean white inner speed-notch cuts along the orange arc so rotation phase pops
+    ctx.fillStyle = '#fffef9';
+    ctx.fillRect(72, h / 2 - 4, 22, 8);
+    ctx.fillRect(162, h / 2 - 4, 22, 8);
+
+    // Hemisphere B (x = 274..494): Deep navy contrasting equatorial spin arc
+    drawSeamArc(274, 494, h / 2, 24, '#0c1e4a', '#1d4ed8');
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(332, h / 2 - 3.5, 20, 7);
+    ctx.fillRect(422, h / 2 - 3.5, 20, 7);
+
+    // Asymmetric mid-latitude meridian accent arcs (critical for reading topspin/backspin & pole-on views!)
+    drawSeamArc(44, 212, 44, 15, '#0c1e4a', '#1d4ed8');
+    drawSeamArc(300, 468, h - 44, 15, '#f97316', '#c2410c');
+
+    // Opposite-hemisphere secondary accent arcs (ensure high-contrast markings read from every viewing angle)
+    drawSeamArc(88, 168, h - 46, 12, '#f97316', '#c2410c');
+    drawSeamArc(344, 424, 46, 12, '#0c1e4a', '#1d4ed8');
+
+    // Hemisphere A stamp (upper-center, x = 128, y = 88): Authentic ITTF-style 3-star logo
+    ctx.save();
+    ctx.translate(128, 88);
+    ctx.fillStyle = 'rgba(255, 254, 249, 0.92)';
+    ctx.strokeStyle = '#0c1e4a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-58, -23, 116, 46, 11);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ea580c';
+    ctx.font = '900 20px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('★★★', 0, -6);
+
+    ctx.fillStyle = '#0c1e4a';
+    ctx.font = '900 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText('ITTF 40+', 0, 12);
+    ctx.restore();
+
+    // Hemisphere B stamp (lower-center, x = 384, y = 168): Contrasting WTT PRO 3-star emblem
+    ctx.save();
+    ctx.translate(384, 168);
+    ctx.fillStyle = '#0c1e4a';
+    ctx.beginPath();
+    ctx.roundRect(-56, -22, 112, 44, 11);
+    ctx.fill();
+
+    ctx.fillStyle = '#fb923c';
+    ctx.font = '900 18px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('★★★', 0, -6);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('WTT PRO', 0, 11);
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
   clearTrail(): void {
     this.trailSamples.length = 0;
     this.trailGeo.setDrawRange(0, 0);
   }
 
-  spawnBounceRing(pos: V3, isSmash = false): void {
-    const color = isSmash ? 0xfbbf24 : 0x67e8f9;
+  spawnBounceRing(pos: V3, isSmash = false, kick?: BounceKickInfo | null): void {
+    const hasSideKick = !!kick && Math.abs(kick.spinY) >= 45;
+    const isPro = hasSideKick && kick!.spinY > 0;
+    const color = isSmash
+      ? SPIN_COLORS.smash
+      : hasSideKick
+        ? isPro
+          ? SPIN_COLORS.pro
+          : SPIN_COLORS.rev
+        : 0x67e8f9;
+
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.025, 0.052, 24), mat);
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.024, 0.052, 26), mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(pos.x, TABLE.height + 0.004, pos.z);
     this.group.add(mesh);
-    this.rings.push({ mesh, mat, age: 0, life: 0.34, maxScale: isSmash ? 4.4 : 3.0 });
+    this.rings.push({ mesh, mat, age: 0, life: hasSideKick ? 0.42 : 0.34, maxScale: isSmash ? 4.4 : hasSideKick ? 3.5 : 3.0 });
+
+    // Directional sideways bounce kick arc + skid ring for high-sidespin bounces
+    if (hasSideKick && kick) {
+      const kickGroup = new THREE.Group();
+      kickGroup.position.set(pos.x, TABLE.height + 0.0055, pos.z);
+      // Orient local +Z along the exact world-space sideways kick direction (kick.x, kick.z)
+      kickGroup.rotation.y = Math.atan2(kick.x, kick.z);
+
+      const skidMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const skidGeo = new THREE.RingGeometry(0.032, 0.054, 24);
+      skidGeo.rotateX(-Math.PI / 2);
+      const skidMesh = new THREE.Mesh(skidGeo, skidMat);
+      // Elongate along local +Z (kick direction) to look like a directional rubber skid mark
+      skidMesh.scale.set(0.72, 1, 1.65);
+
+      const arcMat = new THREE.MeshBasicMaterial({
+        color: isPro ? 0x5eead4 : 0xfdba74,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      // Curved leading kick wave arc centered around local +Z (in RingGeometry after rotateX(-PI/2), angle -PI/2 maps to +Z)
+      const arcGeo = new THREE.RingGeometry(0.072, 0.104, 20, 1, -Math.PI / 2 - 0.72, 1.44);
+      arcGeo.rotateX(-Math.PI / 2);
+      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+
+      // Crisp directional chevron arrowhead pointing along local +Z (kick direction)
+      const chevronShape = new THREE.Shape();
+      chevronShape.moveTo(0, 0.056);
+      chevronShape.lineTo(0.044, -0.02);
+      chevronShape.lineTo(0.018, -0.02);
+      chevronShape.lineTo(0, 0.014);
+      chevronShape.lineTo(-0.018, -0.02);
+      chevronShape.lineTo(-0.044, -0.02);
+      chevronShape.closePath();
+      const arrowGeo = new THREE.ShapeGeometry(chevronShape);
+      arrowGeo.rotateX(Math.PI / 2); // maps shape +Y -> local +Z
+      const arrowMesh = new THREE.Mesh(arrowGeo, arcMat);
+      arrowMesh.position.set(0, 0.001, 0.115);
+
+      kickGroup.add(skidMesh, arcMesh, arrowMesh);
+      this.group.add(kickGroup);
+
+      const slideDist = clamp(0.11 + kick.mag * 0.06, 0.12, 0.24);
+      this.kicks.push({
+        group: kickGroup,
+        skidMesh,
+        skidMat,
+        arcMesh,
+        arrowMesh,
+        arcMat,
+        originX: pos.x,
+        originZ: pos.z,
+        dirX: kick.x,
+        dirZ: kick.z,
+        slideDist,
+        age: 0,
+        life: 0.56,
+      });
+    }
   }
 
   spawnHitBurst(pos: V3, shot: InternalShot, perfect: boolean): void {
-    const color = shot === 'SMASH' ? 0xfbbf24 : perfect ? 0xfef08a : SHOT_COLORS[shot];
+    const color = shot === 'SMASH' ? SPIN_COLORS.smash : perfect ? 0xfef08a : SHOT_COLORS[shot];
     const ringMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -297,15 +516,69 @@ export class BallFX {
     this.bursts.push({ points, vels, mat, age: 0, life: shot === 'SMASH' ? 0.36 : 0.24 });
   }
 
+  /**
+   * Integrate the ball mesh quaternion from the real 3D physical angular velocity vector ω = (x, y, z).
+   * Applies a smooth monotonic visual anti-aliasing cap well below Nyquist so high-RPM spin
+   * always rolls clearly in the exact true physical spin direction rather than strobing backwards.
+   */
+  private integrateBallSpin(dt: number, mc: MatchController): void {
+    const b = mc.physics.ball;
+    if ((mc.phase === 'rally' || mc.phase === 'point') && mc.physics.active) {
+      const omegaMag = Math.hypot(b.spin.x, b.spin.y, b.spin.z);
+      if (omegaMag > 0.25) {
+        this.tmpAxis.set(b.spin.x / omegaMag, b.spin.y / omegaMag, b.spin.z / omegaMag);
+        const rawStep = omegaMag * dt;
+        // Cap well below PI/2 (180-deg hemisphere symmetry Nyquist) so direction never aliases backwards
+        const maxStep = Math.PI * 0.34;
+        const visualStep =
+          rawStep <= maxStep * 0.5
+            ? rawStep
+            : maxStep * (0.5 + 0.5 * Math.tanh((rawStep / maxStep - 0.5) * 1.4));
+        this.tmpDeltaQuat.setFromAxisAngle(this.tmpAxis, visualStep);
+        this.ballMesh.quaternion.premultiply(this.tmpDeltaQuat).normalize();
+      } else {
+        // Subtle natural flight tumble even on near-flat lobs
+        this.tmpDeltaQuat.setFromAxisAngle(this.tossAxis, 2.2 * dt);
+        this.ballMesh.quaternion.premultiply(this.tmpDeltaQuat).normalize();
+      }
+    } else if (mc.phase === 'toss') {
+      // Subtle natural hand-release spin during serve toss
+      this.tmpDeltaQuat.setFromAxisAngle(this.tossAxis, 5.4 * dt);
+      this.ballMesh.quaternion.premultiply(this.tmpDeltaQuat).normalize();
+    } else if (mc.phase === 'serve') {
+      // Gentle spin-preview rotation in server's hand matching selected sidespin direction
+      const spinMode = mc.athletes[mc.server].serveSidespin;
+      if (spinMode === 'PRO') {
+        this.tmpAxis.set(0, 1, 0);
+        this.tmpDeltaQuat.setFromAxisAngle(this.tmpAxis, 2.6 * dt);
+      } else if (spinMode === 'REV') {
+        this.tmpAxis.set(0, -1, 0);
+        this.tmpDeltaQuat.setFromAxisAngle(this.tmpAxis, 2.6 * dt);
+      } else {
+        this.tmpDeltaQuat.setFromAxisAngle(this.tossAxis, 1.1 * dt);
+      }
+      this.ballMesh.quaternion.premultiply(this.tmpDeltaQuat).normalize();
+    }
+  }
+
+  private resolveTrailColor(mc: MatchController): number {
+    const b = mc.physics.ball;
+    const shot = mc.ballShot ?? 'HIT';
+    if (shot === 'SMASH') return SPIN_COLORS.smash;
+    if (Math.abs(b.spin.y) >= 45) return b.spin.y > 0 ? SPIN_COLORS.pro : SPIN_COLORS.rev;
+    const { topspin } = extractSpinComponents(b.vel, b.spin);
+    if (topspin >= 85 || shot === 'TOPSPIN' || shot === 'FLICK') return SPIN_COLORS.top;
+    if (topspin <= -65 || shot === 'CHOP' || shot === 'PUSH') return SPIN_COLORS.chop;
+    return SHOT_COLORS[shot];
+  }
+
   update(dt: number, mc: MatchController, camera: THREE.Camera): void {
     this.spinPhase += dt;
     const b = mc.physics.ball;
     this.ballMesh.position.set(b.pos.x, b.pos.y, b.pos.z);
 
-    // Visual ball rotation from 3D spin
-    this.ballMesh.rotation.x += b.spin.x * dt * 0.4;
-    this.ballMesh.rotation.y += b.spin.y * dt * 0.45;
-    this.ballMesh.rotation.z += b.spin.z * dt * 0.4;
+    // Real 3D quaternion spin integration from physical angular velocity
+    this.integrateBallSpin(dt, mc);
 
     // 3D curved spin-arrow around the held ball during player's serve
     const showServeSpin = !mc.demo && mc.phase === 'serve' && mc.server === 'near' && mc.serveOptions.sidespin !== 'NONE';
@@ -316,7 +589,7 @@ export class BallFX {
       // Mirror on X to flip arrowhead direction between CCW (PRO) and CW (REV)
       this.serveSpinGroup.scale.set(isPro ? 1 : -1, 1, 1);
       this.serveSpinGroup.rotation.y = this.spinPhase * (isPro ? 3.2 : -3.2);
-      this.serveSpinMat.color.setHex(isPro ? 0x2dd4bf : 0xfb923c);
+      this.serveSpinMat.color.setHex(isPro ? SPIN_COLORS.pro : SPIN_COLORS.rev);
       this.serveSpinMat.opacity = 0.72 + Math.sin(this.spinPhase * 6) * 0.2;
     }
 
@@ -391,19 +664,18 @@ export class BallFX {
       this.targetRingMat.opacity = 0;
     }
 
-    // Update trajectory ribbon trail (color-coded by sidespin & shot type)
+    // Update trajectory ribbon trail (color-coded by spin type & shot)
     if (mc.phase === 'rally' && mc.physics.active) {
-      const shot = mc.ballShot ?? 'HIT';
-      if (shot === 'SMASH') {
-        this.currentColor.setHex(0xfbbf24);
-      } else if (Math.abs(b.spin.y) >= 55) {
-        this.currentColor.setHex(b.spin.y > 0 ? 0x2dd4bf : 0xfb923c);
-      } else {
-        this.currentColor.setHex(SHOT_COLORS[shot]);
-      }
+      this.currentColor.setHex(this.resolveTrailColor(mc));
       const p = new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z);
-      if (this.trailSamples.length === 0 || p.distanceToSquared(this.lastBallPos) > 0.00035) {
-        this.trailSamples.unshift({ pos: p, age: 0 });
+      if (this.trailSamples.length === 0 || p.distanceToSquared(this.lastBallPos) > 0.00028) {
+        this.trailSamples.unshift({
+          pos: p,
+          age: 0,
+          r: this.currentColor.r,
+          g: this.currentColor.g,
+          b: this.currentColor.b,
+        });
         this.lastBallPos.copy(p);
         if (this.trailSamples.length > MAX_TRAIL) this.trailSamples.pop();
       }
@@ -411,8 +683,8 @@ export class BallFX {
       this.trailSamples.length = 0;
     }
 
-    const hasHeavySidespin = Math.abs(b.spin.y) >= 55;
-    const maxAge = mc.ballShot === 'SMASH' ? 0.36 : hasHeavySidespin ? 0.34 : 0.25;
+    const hasHeavySidespin = Math.abs(b.spin.y) >= 45;
+    const maxAge = mc.ballShot === 'SMASH' ? 0.4 : hasHeavySidespin ? 0.46 : 0.28;
     for (let i = this.trailSamples.length - 1; i >= 0; i--) {
       this.trailSamples[i].age += dt;
       if (this.trailSamples[i].age >= maxAge) this.trailSamples.splice(i, 1);
@@ -421,7 +693,7 @@ export class BallFX {
     this.rebuildTrailRibbon(
       camera,
       maxAge,
-      mc.ballShot === 'SMASH' ? 0.044 : hasHeavySidespin ? 0.036 : 0.028,
+      mc.ballShot === 'SMASH' ? 0.046 : hasHeavySidespin ? 0.041 : 0.03,
     );
 
     // Update bounce/hit rings
@@ -439,6 +711,36 @@ export class BallFX {
       const sc = 1 + (rf.maxScale - 1) * (1 - Math.pow(1 - p, 2));
       rf.mesh.scale.setScalar(sc);
       rf.mat.opacity = (1 - p) * 0.9;
+    }
+
+    // Update directional sidespin bounce kick arcs & skid rings
+    for (let i = this.kicks.length - 1; i >= 0; i--) {
+      const kf = this.kicks[i];
+      kf.age += dt;
+      if (kf.age >= kf.life) {
+        this.group.remove(kf.group);
+        kf.skidMesh.geometry.dispose();
+        kf.arcMesh.geometry.dispose();
+        kf.arrowMesh.geometry.dispose();
+        kf.skidMat.dispose();
+        kf.arcMat.dispose();
+        this.kicks.splice(i, 1);
+        continue;
+      }
+      const p = kf.age / kf.life;
+      const ease = 1 - Math.pow(1 - p, 2.2);
+      // Slide the directional arc + chevron outward along the sideways kick vector
+      kf.group.position.set(
+        kf.originX + kf.dirX * kf.slideDist * ease * 0.45,
+        TABLE.height + 0.0055,
+        kf.originZ + kf.dirZ * kf.slideDist * ease * 0.45,
+      );
+      kf.skidMesh.scale.set(0.72 + ease * 0.8, 1, 1.65 + ease * 1.35);
+      kf.arcMesh.scale.setScalar(1 + ease * 1.35);
+      kf.arrowMesh.position.z = 0.115 + kf.slideDist * ease * 0.95;
+      const fade = Math.pow(1 - p, 1.25);
+      kf.skidMat.opacity = fade * 0.72;
+      kf.arcMat.opacity = fade * 0.95;
     }
 
     // Update spark bursts
@@ -490,7 +792,7 @@ export class BallFX {
       else side.normalize();
 
       const fade = clamp(1 - s.age / maxAge, 0, 1) * (1 - i / n);
-      const w = halfWidth * (0.25 + 0.75 * fade);
+      const w = halfWidth * (0.22 + 0.78 * fade);
 
       const vi = i * 6;
       this.trailPositions[vi] = s.pos.x + side.x * w;
@@ -501,9 +803,9 @@ export class BallFX {
       this.trailPositions[vi + 4] = s.pos.y - side.y * w;
       this.trailPositions[vi + 5] = s.pos.z - side.z * w;
 
-      const cr = this.currentColor.r * fade;
-      const cg = this.currentColor.g * fade;
-      const cb = this.currentColor.b * fade;
+      const cr = s.r * fade;
+      const cg = s.g * fade;
+      const cb = s.b * fade;
       this.trailColors[vi] = cr;
       this.trailColors[vi + 1] = cg;
       this.trailColors[vi + 2] = cb;
