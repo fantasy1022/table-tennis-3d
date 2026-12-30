@@ -2,6 +2,8 @@
 
 A semi-realistic 3D TV-broadcast-style table tennis web game built with **TypeScript + Three.js + Vite**, playable on both desktop and mobile browsers.
 
+**Live Demo:** [https://fantasy1022.github.io/table-tennis-3d/](https://fantasy1022.github.io/table-tennis-3d/)
+
 ## Features
 - **TAIPEI ARENA Broadcast Staging**: Dark grand slam arena with terraced spectator stands, overhead spotlight truss + volumetric cones, animated glowing perimeter LED sponsor boards (`TAIPEI ARENA`, `WTT GRAND SMASH`, `PRO SPIN`, `TAIWAN OPEN`), tournament teal court mat, ITTF-proportioned 2.74m × 1.525m × 0.76m table, fine-mesh 15.25cm net, and side umpire desk with live flipboard.
 - **Rigged 3D Human Athletes**: Smooth `THREE.SkinnedMesh` human table tennis athletes with realistic proportions, sculpted faces & hairstyles, matte national team jerseys with readable back nameplates (`C. Lin 🇹🇼 LIN/TPE` vs `K. Sato 🇯🇵 SATO/JPN`, `L. Chen 🇨🇳 CHEN/CHN`, `T. Lindholm 🇸🇪 LINDHOLM/SWE`), athletic shorts, ribbed socks, indoor court sneakers, natural shakehand paddle grip, and procedural skeletal animations (ready bounce, lateral footwork lean, FH/BH serve stances, over-the-table step-in lunges, drive, chop, topspin loop, smash, celebration).
